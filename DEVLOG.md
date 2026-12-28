@@ -21,3 +21,37 @@ for the endpoint.
   lists dependencies with no version numbers.
 - `./mvnw` downloads Maven itself, but it still needs a JDK. A JRE has no `javac`, and Maven
   reports that as "release version 21 not supported".
+
+## Phase 2: POST /v1/chat forwarding to Claude (2026-12-27)
+
+**Done:** `POST /v1/chat` takes `{"message": "..."}`, forwards it to the Claude Messages API and
+returns `{reply, model, stopReason, usage}`. Settings come from `llmux.claude.*`, the key from
+`ANTHROPIC_API_KEY`. Every error leaves as RFC 9457 problem JSON with a `code` field.
+
+**Decisions**
+- HTTP client: Spring `RestClient` on the JDK `HttpClient`, not the Anthropic Java SDK. No new
+  dependency, but the wire format (`ClaudeApi`) and error mapping are ours to maintain.
+- Added `spring-boot-starter-validation` for `@Valid` on the request and `@Validated` on the
+  settings.
+- Without a key the app still starts; chat requests return 503. Other providers will not need
+  this key, so a missing one should not stop the whole gateway.
+- Provider failures become one `ProviderException` with a `Kind`; `ApiExceptionHandler` is the
+  only place that chooses HTTP statuses. Upstream 401/402/403/404 map to 500, not 401: they
+  mean the gateway's key or model is wrong, not the caller's request.
+- Defaults: model `claude-opus-5-6`, `max_tokens` 16000, effort `medium`, read timeout 10 min.
+  Requests opt in to server-side refusal fallbacks (`fallbacks: "default"`, a beta header).
+- No retries yet. A 429 or 529 from Claude goes straight back to the caller. Phase 6 (fallback)
+  is the natural place for a retry policy.
+- No `ChatProvider` interface yet: one implementation does not need one. Phase 6 adds it.
+
+**Learned**
+- `@ConfigurationProperties` on a record binds and validates settings at startup; the
+  `${ANTHROPIC_API_KEY:}` placeholder in `application.properties` connects an arbitrary
+  environment variable to a property name.
+- Two ways to register a bean: `@RestController`/`@Component` (found by scanning) and a `@Bean`
+  method in a `@Configuration` class (built by hand, used for `ClaudeClient`).
+- `@RestControllerAdvice` handles exceptions for all controllers, like FastAPI's
+  `@app.exception_handler`.
+- `MockRestServiceServer` swaps the HTTP engine under a `RestClient`, so client tests need
+  neither a network nor a Spring context. `@MockitoBean` replaces a bean in a slice test.
+- The JDK client sends request bodies with chunked transfer encoding over HTTP/1.1.
