@@ -59,6 +59,13 @@ public class UsageRecord {
 	@Column(name = "cost_usd", nullable = false, updatable = false, precision = 16, scale = 8)
 	private BigDecimal costUsd;
 
+	/**
+	 * True when a streamed answer was cut short. The token counts are then the last ones
+	 * the provider reported, so the output count and the cost are lower bounds.
+	 */
+	@Column(nullable = false, updatable = false)
+	private boolean interrupted;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -68,7 +75,7 @@ public class UsageRecord {
 
 	/** The project is taken from the key, so the two columns cannot disagree. */
 	UsageRecord(ApiKey apiKey, String provider, String model, long inputTokens, long outputTokens,
-			BigDecimal costUsd, long durationMs) {
+			BigDecimal costUsd, long durationMs, boolean interrupted) {
 		this.apiKey = apiKey;
 		this.project = apiKey.getProject();
 		this.provider = provider;
@@ -77,6 +84,7 @@ public class UsageRecord {
 		this.outputTokens = outputTokens;
 		this.costUsd = costUsd;
 		this.durationMs = durationMs;
+		this.interrupted = interrupted;
 		this.createdAt = Instant.now();
 	}
 
@@ -114,6 +122,10 @@ public class UsageRecord {
 
 	public long getDurationMs() {
 		return durationMs;
+	}
+
+	public boolean isInterrupted() {
+		return interrupted;
 	}
 
 	public Instant getCreatedAt() {

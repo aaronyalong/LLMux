@@ -28,6 +28,10 @@ import com.aaronyalong.llmux.error.ProviderException.Kind;
  * </ul>
  * When every provider has failed, the caller gets the error of the first one.
  *
+ * <p>All of that holds until the first text of an answer has been passed on to a caller
+ * who is streaming. From then on nothing is retried and no other provider is asked: a
+ * second answer cannot be joined to half of a first one.
+ *
  * <p>This is not a {@link ChatProvider} itself. If it were, the list of providers that
  * Spring injects would have to leave the chain out of its own list.
  */
@@ -114,16 +118,30 @@ public class ProviderChain {
 	}
 
 	/**
+	 * For a caller that wants the whole reply at once. Nothing is passed on while the
+	 * answer is produced, so retries and fallback stay possible to the end.
 	 * @return the reply of the first provider that answered; {@link ChatResponse#provider()}
 	 * says which one that was
 	 * @throws ProviderException the failure of the first provider, when none answered
 	 */
 	public ChatResponse chat(String message) {
+		return chat(message, null);
+	}
+
+	/**
+	 * For a caller that is streaming: the listener hears the answer as it is produced.
+	 * @param caller where the text goes, or null when the caller is not streaming
+	 * @throws ProviderException the failure of the first provider, when none answered and
+	 * the caller has been sent no text
+	 * @throws StreamInterruptedException when the answer was cut short after the caller
+	 * had been sent text, or because the caller's listener threw
+	 */
+	public ChatResponse chat(String message, ChatListener caller) {
 		ProviderException firstFailure = null;
 		for (int i = 0; i < chain.size(); i++) {
 			ChatProvider provider = chain.get(i);
 			try {
-				return chatWithRetries(provider, message);
+				return chatWithRetries(provider, message, caller);
 			}
 			catch (ProviderException failure) {
 				if (firstFailure == null) {
@@ -159,14 +177,79 @@ public class ProviderChain {
 		throw firstFailure;
 	}
 
+	/**
+	 * Stands between one provider call and the caller: passes the text on, and remembers
+	 * whether any got through and what the provider last said about its usage.
+	 */
+	private static final class Attempt implements ChatListener {
+
+		private final ChatListener caller;
+
+		private boolean textSent;
+
+		private RuntimeException callerFailure;
+
+		private String model;
+
+		private long inputTokens;
+
+		private long outputTokens;
+
+		Attempt(ChatListener caller) {
+			this.caller = caller;
+		}
+
+		@Override
+		public void onText(String text) {
+			if (caller == null) {
+				return;
+			}
+			try {
+				caller.onText(text);
+			}
+			catch (RuntimeException ex) {
+				// Remembered here, so that it is recognized whatever the provider does with it.
+				callerFailure = ex;
+				throw ex;
+			}
+			textSent = true;
+		}
+
+		@Override
+		public void onUsage(String model, long inputTokens, long outputTokens) {
+			this.model = model;
+			this.inputTokens = inputTokens;
+			this.outputTokens = outputTokens;
+		}
+
+		StreamInterruptedException interrupted(ChatProvider provider, ProviderException failure, Throwable cause) {
+			return new StreamInterruptedException(provider.name(), (model != null) ? model : "unknown", inputTokens,
+					outputTokens, failure, cause);
+		}
+
+	}
+
 	/** One provider: the first attempt, plus one more after each of the retry delays. */
-	private ChatResponse chatWithRetries(ChatProvider provider, String message) {
+	private ChatResponse chatWithRetries(ChatProvider provider, String message, ChatListener caller) {
 		int retriesDone = 0;
 		while (true) {
+			Attempt attempt = new Attempt(caller);
 			try {
-				return provider.chat(message);
+				return provider.chat(message, attempt);
 			}
-			catch (ProviderException failure) {
+			catch (RuntimeException ex) {
+				if (attempt.callerFailure != null) {
+					// The caller stopped listening. That is not the provider's failure.
+					throw attempt.interrupted(provider, null, attempt.callerFailure);
+				}
+				if (!(ex instanceof ProviderException failure)) {
+					throw ex;
+				}
+				if (attempt.textSent) {
+					log.warn("Provider {} failed ({}) after part of its answer had reached the caller. "
+							+ "Nothing else is tried.", provider.name(), failure.kind());
+					throw attempt.interrupted(provider, failure, failure);
+				}
 				boolean retry = reactionTo(failure.kind()) == Reaction.RETRY_THEN_FALL_BACK
 						&& retriesDone < retryDelays.size();
 				if (!retry) {

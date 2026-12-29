@@ -11,6 +11,7 @@ This is a personal learning project and a work in progress.
 - Forwards `POST /v1/chat` to the Claude API and returns the reply.
 - Falls back to a second provider, a local Ollama model, when Claude fails. The reply
   says which provider and model answered.
+- Streams the reply as server-sent events when the request asks for it.
 - Issues an API key per project. Keys are stored as SHA-256 hashes, shown once when
   issued, and can be revoked.
 - Requires a valid key on every chat request (`Authorization: Bearer <key>`).
@@ -20,7 +21,7 @@ This is a personal learning project and a work in progress.
 - Has admin endpoints, behind an admin token, to create projects, issue and revoke
   keys, and set a project's budget and rate limit.
 
-Not built yet: streaming responses, CI, and a load test.
+Not built yet: CI and a load test.
 
 ## Running it locally
 
@@ -79,6 +80,8 @@ A refusal is not a stop reason here. It is an error: `422` with the code
 |---|---|---|
 | Providers, in order | `claude,ollama` | `llmux.providers` |
 | Waits before each retry | 0.5 s, then 1 s | `llmux.retry-delays` |
+| Most time one Claude answer may take | 10 minutes | `llmux.claude.read-timeout` |
+| Most time one Ollama answer may take | 5 minutes | `llmux.ollama.read-timeout` |
 | Ollama address | `http://localhost:11434` | `llmux.ollama.base-url` |
 | Ollama model | `qwen3.5:9b` | `llmux.ollama.model` |
 | Ollama model reasons before answering | `false` | `llmux.ollama.think` |
@@ -87,6 +90,51 @@ A refusal is not a stop reason here. It is an error: `422` with the code
 `llmux.ollama.think=true` makes the local model reason before it answers, which takes
 longer. The reasoning is not part of the reply. Only a model that supports thinking
 accepts `true`; with any other model Ollama rejects every request with a `400`.
+
+## Streaming
+
+Add `"stream": true` to the request and the reply arrives piece by piece, as
+[server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html):
+
+```
+curl -N http://localhost:8080/v1/chat \
+  -H "Authorization: Bearer $LLMUX_KEY" -H "Content-Type: application/json" \
+  -d '{"message": "Hello", "stream": true}'
+```
+
+```
+event:delta
+data: {"text":"Hi from "}
+
+event:delta
+data: {"text":"Claude"}
+
+event:done
+data: {"provider":"claude","model":"claude-opus-5-6","stopReason":"end_turn","usage":{"inputTokens":12,"outputTokens":34}}
+```
+
+| Event | Data | When |
+|---|---|---|
+| `delta` | `{"text": "..."}` | Each piece of the reply, in order. The reply is all of them joined. |
+| `done` | `provider`, `model`, `stopReason`, `usage` | Once, last, when the answer is complete. |
+| `error` | The same JSON an HTTP error has: `status`, `title`, `detail`, `code` | Once, last, when the answer failed. |
+
+- A stream ends with one `done` or one `error`. A stream that ends with neither was cut
+  off, and the text received so far is not a complete answer.
+- A request that fails before the stream starts gets an ordinary HTTP error: `400`,
+  `401`, `402`, `429` and so on. Once the stream has started the status is already `200`, so a
+  later failure can only be told as an `error` event. Its `status` field is the status
+  the failure would have had.
+- Retries and fallback happen only until the first text has been sent. After that a
+  failure ends the stream with an `error` event. The gateway does not start over with
+  another provider, because the caller already holds part of the first answer.
+- Only the reply is streamed, not the model's reasoning, so there can be a pause before
+  the first `delta`.
+- One stream is one request for the rate limit. Its usage is logged when it ends.
+- When the caller closes the connection, the gateway stops the provider call. It
+  notices this when it next has text to send.
+
+Without `"stream": true` nothing changes: the reply is one JSON object.
 
 ## Limits and budgets
 
@@ -121,15 +169,29 @@ retry. The gap is limited to calls that were already in flight when the database
 failed: a new request cannot start without the database, because checking its key
 needs it.
 
+**An interrupted stream is logged with less than it cost.** When a stream is cut
+short, because the provider failed after some text or because the caller hung up, its
+usage row is marked `interrupted` and holds the token counts the provider had reported
+by then. Claude reports the input count at the start of an answer and the output count
+at its end, so the row has the right input count and an output count that is too low. Ollama reports both counts at the end, so the row has zero tokens. The provider
+bills for what it produced, so these rows under-count spending. They can be found with
+`WHERE interrupted`.
+
+**A hang-up is noticed late.** The gateway learns that a streaming caller has gone only
+when it tries to send the next piece of text. While the model is still reasoning there
+is nothing to send, and the provider call goes on. A caller that hangs up on a request
+without `"stream": true` is not noticed at all, and the call runs to its end.
+
 **The budget is a soft cap.** It is checked before the provider is called, when the
 cost of the new call is not known yet. A project can go over its budget by the cost of
 the calls that were in flight when it reached it.
 
 **Costs are estimates.** They are worked out from list prices and from the usage of
 the attempt that produced the reply. When a refused request is answered by a fallback
-model, an earlier attempt the provider may also have billed is not counted. Cache,
-batch and other special prices are not modelled. The provider's invoice is what was
-really charged.
+model, an earlier attempt the provider may also have billed is not counted. Neither is
+an attempt that failed before any of its text reached the caller. Cache, batch and
+other special prices are not modelled. The provider's invoice is what was really
+charged.
 
 **There is no circuit breaker.** The gateway does not remember that a provider is
 down. During an outage, every request tries the failing provider first, with both

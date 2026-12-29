@@ -1,6 +1,7 @@
 package com.aaronyalong.llmux;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -10,6 +11,8 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -25,7 +28,12 @@ public final class FakeHttpServer implements AutoCloseable {
 	public record Request(String method, String path, String body) {
 	}
 
-	private record Reply(int status, String body, Duration delay) {
+	/**
+	 * @param pieces what to send. With more than one, each is flushed on its own and the
+	 * response is sent "chunked", the way a provider streams an answer.
+	 * @param delay the wait before the first piece and between pieces
+	 */
+	private record Reply(int status, String contentType, List<String> pieces, Duration delay) {
 	}
 
 	private final HttpServer server;
@@ -33,6 +41,10 @@ public final class FakeHttpServer implements AutoCloseable {
 	private final Queue<Reply> replies = new ConcurrentLinkedQueue<>();
 
 	private final List<Request> requests = new CopyOnWriteArrayList<>();
+
+	private final AtomicInteger abandonedReplies = new AtomicInteger();
+
+	private final AtomicInteger piecesSent = new AtomicInteger();
 
 	public FakeHttpServer() {
 		try {
@@ -43,6 +55,8 @@ public final class FakeHttpServer implements AutoCloseable {
 			throw new UncheckedIOException(ex);
 		}
 		server.createContext("/", this::handle);
+		// One thread per request, so that a slow answer does not hold up the next request.
+		server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 		server.start();
 	}
 
@@ -57,7 +71,13 @@ public final class FakeHttpServer implements AutoCloseable {
 
 	/** As above, but the answer is held back for a while first. */
 	public FakeHttpServer replyWith(int status, String json, Duration delay) {
-		replies.add(new Reply(status, json, delay));
+		replies.add(new Reply(status, "application/json", List.of(json), delay));
+		return this;
+	}
+
+	/** Queues a 200 answer that is sent piece by piece, with a wait before each piece. */
+	public FakeHttpServer streamWith(String contentType, Duration betweenPieces, List<String> pieces) {
+		replies.add(new Reply(200, contentType, List.copyOf(pieces), betweenPieces));
 		return this;
 	}
 
@@ -69,10 +89,22 @@ public final class FakeHttpServer implements AutoCloseable {
 		return requests.size();
 	}
 
-	/** Forgets the queued answers and the requests seen so far. */
+	/** How many answers could not be sent to the end because the client had closed the connection. */
+	public int abandonedReplies() {
+		return abandonedReplies.get();
+	}
+
+	/** How many pieces of streamed answers have been sent so far. */
+	public int piecesSent() {
+		return piecesSent.get();
+	}
+
+	/** Forgets the queued answers and everything seen so far. */
 	public void reset() {
 		replies.clear();
 		requests.clear();
+		abandonedReplies.set(0);
+		piecesSent.set(0);
 	}
 
 	@Override
@@ -87,21 +119,42 @@ public final class FakeHttpServer implements AutoCloseable {
 
 			Reply reply = replies.poll();
 			if (reply == null) {
-				reply = new Reply(500, "{\"error\": \"the test queued no answer for this request\"}", Duration.ZERO);
+				reply = new Reply(500, "application/json",
+						List.of("{\"error\": \"the test queued no answer for this request\"}"), Duration.ZERO);
 			}
-			if (!reply.delay().isZero()) {
+			exchange.getResponseHeaders().add("Content-Type", reply.contentType());
+			if (reply.pieces().size() == 1) {
 				Thread.sleep(reply.delay());
+				byte[] bytes = reply.pieces().get(0).getBytes(StandardCharsets.UTF_8);
+				exchange.sendResponseHeaders(reply.status(), bytes.length);
+				exchange.getResponseBody().write(bytes);
 			}
-			byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
-			exchange.getResponseHeaders().add("Content-Type", "application/json");
-			exchange.sendResponseHeaders(reply.status(), bytes.length);
-			exchange.getResponseBody().write(bytes);
+			else {
+				sendInPieces(exchange, reply);
+			}
 		}
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 		}
 		finally {
 			exchange.close();
+		}
+	}
+
+	private void sendInPieces(HttpExchange exchange, Reply reply) throws IOException, InterruptedException {
+		// A length of 0 means "not known in advance": the body is sent in chunks.
+		exchange.sendResponseHeaders(reply.status(), 0);
+		OutputStream out = exchange.getResponseBody();
+		try {
+			for (String piece : reply.pieces()) {
+				Thread.sleep(reply.delay());
+				out.write(piece.getBytes(StandardCharsets.UTF_8));
+				out.flush();
+				piecesSent.incrementAndGet();
+			}
+		}
+		catch (IOException clientHasGone) {
+			abandonedReplies.incrementAndGet();
 		}
 	}
 

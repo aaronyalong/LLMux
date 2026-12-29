@@ -1,5 +1,11 @@
 package com.aaronyalong.llmux.ollama;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -10,6 +16,9 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
 import com.aaronyalong.llmux.chat.ChatResponse;
 import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.error.ProviderException;
@@ -18,18 +27,22 @@ import com.aaronyalong.llmux.ollama.OllamaApi.ChatRequest;
 import com.aaronyalong.llmux.ollama.OllamaApi.ChatResult;
 import com.aaronyalong.llmux.ollama.OllamaApi.ErrorBody;
 import com.aaronyalong.llmux.ollama.OllamaApi.Message;
+import com.aaronyalong.llmux.provider.ChatListener;
 import com.aaronyalong.llmux.provider.ChatProvider;
 import com.aaronyalong.llmux.provider.TransportFailures;
 
 /**
  * Calls a local Ollama server. As with the Claude client, every failure leaves this
- * class as a {@link ProviderException}.
+ * class as a {@link ProviderException}, and the answer is always read as a stream.
  */
 public class OllamaClient implements ChatProvider {
 
 	private static final String NAME = "ollama";
 
 	private static final Logger log = LoggerFactory.getLogger(OllamaClient.class);
+
+	/** Reads one line at a time. RestClient's own JSON conversion only handles a whole body. */
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final RestClient http;
 
@@ -46,47 +59,106 @@ public class OllamaClient implements ChatProvider {
 	}
 
 	@Override
-	public ChatResponse chat(String message) {
-		ChatRequest request = new ChatRequest(props.model(), List.of(new Message("user", message)), false,
+	public ChatResponse chat(String message, ChatListener listener) {
+		ChatRequest request = new ChatRequest(props.model(), List.of(new Message("user", message)), true,
 				props.think());
 
-		ChatResult result;
+		long start = System.nanoTime();
 		try {
-			result = http.post()
+			return http.post()
 				.uri("/api/chat")
 				.contentType(MediaType.APPLICATION_JSON)
 				.body(request)
-				.retrieve()
-				.body(ChatResult.class);
+				.exchange((sent, response) -> {
+					if (response.getStatusCode().isError()) {
+						throw response.createException();
+					}
+					InputStream body = response.getBody();
+					try {
+						return readStream(body, listener);
+					}
+					catch (IOException | RuntimeException stoppedEarly) {
+						TransportFailures.hangUp(body);
+						throw stoppedEarly;
+					}
+				});
 		}
 		catch (RestClientResponseException ex) {
 			// Ollama answered with a 4xx or 5xx status.
 			throw fromErrorResponse(ex);
 		}
 		catch (ResourceAccessException ex) {
-			// No answer at all. For a local server the usual reason is that it is not running.
-			Kind kind = TransportFailures.kindOf(ex);
+			// No answer at all, or the connection failed while the answer was arriving. For a
+			// local server the usual reason is that it is not running.
+			Kind kind = TransportFailures.kindOf(ex, Duration.ofNanos(System.nanoTime() - start), props.readTimeout());
 			log.warn("Ollama {}: {}", (kind == Kind.TIMEOUT) ? "timed out" : "could not be reached", ex.getMessage());
 			throw (kind == Kind.TIMEOUT) ? new ProviderException(kind, "Ollama timed out.", ex)
 					: new ProviderException(kind, "Ollama could not be reached.", ex);
 		}
 		catch (RestClientException ex) {
-			// A 2xx answer whose body could not be read as JSON.
-			log.warn("Ollama returned an unreadable success response: {}", ex.getMessage());
+			log.warn("Ollama response could not be read: {}", ex.getMessage());
 			throw new ProviderException(Kind.UNAVAILABLE, "Ollama returned a response that could not be read.", ex);
 		}
+	}
 
-		if (result == null || result.message() == null || result.message().content() == null) {
-			throw new ProviderException(Kind.UNAVAILABLE, "Ollama returned an empty response.");
+	/**
+	 * Reads the answer to its end: one JSON object per line.
+	 * @throws IOException when the connection fails while reading
+	 */
+	private ChatResponse readStream(InputStream body, ChatListener listener) throws IOException {
+		BufferedReader lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+		StringBuilder reply = new StringBuilder();
+		String model = null;
+		ChatResult last = null;
+
+		String line;
+		while (last == null && (line = lines.readLine()) != null) {
+			if (line.isBlank()) {
+				continue;
+			}
+			ChatResult chunk = parse(line);
+			if (chunk.error() != null) {
+				// The status was already 200 when this went wrong, so the error is a line of the answer.
+				log.warn("Ollama error inside the stream: {}", chunk.error());
+				throw new ProviderException(Kind.UNAVAILABLE, "Ollama failed while answering.");
+			}
+			if (model == null && chunk.model() != null) {
+				model = chunk.model();
+				// Ollama counts tokens only at the end. Until then the model is all that is known.
+				listener.onUsage(model, 0, 0);
+			}
+			String text = (chunk.message() != null) ? chunk.message().content() : null;
+			if (text != null && !text.isEmpty()) {
+				reply.append(text);
+				listener.onText(text);
+			}
+			if (Boolean.TRUE.equals(chunk.done())) {
+				last = chunk;
+			}
 		}
-		if (!Boolean.TRUE.equals(result.done())) {
+
+		if (last == null) {
+			log.warn("Ollama stream ended without a line that says done.");
 			throw new ProviderException(Kind.UNAVAILABLE, "Ollama returned an incomplete response.");
 		}
+		if (model == null) {
+			model = props.model();
+		}
+		long inputTokens = orZero(last.promptEvalCount());
+		long outputTokens = orZero(last.evalCount());
+		listener.onUsage(model, inputTokens, outputTokens);
+		return new ChatResponse(reply.toString(), NAME, model, stopReasonOf(last.doneReason()),
+				new ChatResponse.Usage(inputTokens, outputTokens));
+	}
 
-		String model = (result.model() != null) ? result.model() : props.model();
-		ChatResponse.Usage usage = new ChatResponse.Usage(orZero(result.promptEvalCount()),
-				orZero(result.evalCount()));
-		return new ChatResponse(result.message().content(), NAME, model, stopReasonOf(result.doneReason()), usage);
+	private static ChatResult parse(String json) {
+		try {
+			return JSON.readValue(json, ChatResult.class);
+		}
+		catch (JacksonException ex) {
+			log.warn("Ollama sent a line that could not be read: {}", ex.getOriginalMessage());
+			throw new ProviderException(Kind.UNAVAILABLE, "Ollama returned a response that could not be read.", ex);
+		}
 	}
 
 	/** Ollama's words for why it stopped ({@code done_reason}), in the gateway's. */

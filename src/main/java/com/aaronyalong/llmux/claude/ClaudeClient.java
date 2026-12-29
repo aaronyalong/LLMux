@@ -1,7 +1,12 @@
 package com.aaronyalong.llmux.claude;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,22 +16,33 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
 import com.aaronyalong.llmux.chat.ChatResponse;
 import com.aaronyalong.llmux.chat.StopReason;
-import com.aaronyalong.llmux.claude.ClaudeApi.ContentBlock;
+import com.aaronyalong.llmux.claude.ClaudeApi.ErrorDetail;
 import com.aaronyalong.llmux.claude.ClaudeApi.ErrorResponse;
 import com.aaronyalong.llmux.claude.ClaudeApi.Message;
 import com.aaronyalong.llmux.claude.ClaudeApi.MessagesRequest;
-import com.aaronyalong.llmux.claude.ClaudeApi.MessagesResponse;
 import com.aaronyalong.llmux.claude.ClaudeApi.OutputConfig;
+import com.aaronyalong.llmux.claude.ClaudeApi.StreamBlock;
+import com.aaronyalong.llmux.claude.ClaudeApi.StreamDelta;
+import com.aaronyalong.llmux.claude.ClaudeApi.StreamEvent;
+import com.aaronyalong.llmux.claude.ClaudeApi.StreamUsage;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.provider.ChatListener;
 import com.aaronyalong.llmux.provider.ChatProvider;
 import com.aaronyalong.llmux.provider.TransportFailures;
 
 /**
  * Calls the Claude Messages API. Every failure leaves this class as a
  * {@link ProviderException}; nothing HTTP-specific leaks to the controller.
+ *
+ * <p>The answer is always read as a stream of events, also for a caller that wants the
+ * whole reply at once. A long answer then arrives over a connection that is never idle
+ * for long, and there is one way of reading a response instead of two.
  */
 public class ClaudeClient implements ChatProvider {
 
@@ -38,6 +54,9 @@ public class ClaudeClient implements ChatProvider {
 
 	/** Lets the API re-run a request on another model when a safety classifier declines it. */
 	private static final String FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+	/** Reads one event at a time. RestClient's own JSON conversion only handles a whole body. */
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final RestClient http;
 
@@ -58,55 +77,155 @@ public class ClaudeClient implements ChatProvider {
 	}
 
 	@Override
-	public ChatResponse chat(String message) {
+	public ChatResponse chat(String message, ChatListener listener) {
 		if (!props.hasApiKey()) {
 			throw new ProviderException(Kind.NOT_CONFIGURED, "The Claude provider has no API key configured.");
 		}
 		MessagesRequest request = new MessagesRequest(props.model(), props.maxTokens(),
-				List.of(new Message("user", message)), new OutputConfig(props.effort()), "default");
+				List.of(new Message("user", message)), new OutputConfig(props.effort()), "default", true);
 
-		MessagesResponse response;
+		long start = System.nanoTime();
 		try {
-			response = http.post()
+			// exchange(), not retrieve(): it hands over the response while its body is still
+			// arriving. When the function returns, the client reads whatever is left of the
+			// body and keeps the connection for the next call. When reading stops early that
+			// is the wrong thing to do, hence hangUp().
+			return http.post()
 				.uri("/v1/messages")
 				.header("x-api-key", props.apiKey())
 				.contentType(MediaType.APPLICATION_JSON)
 				.body(request)
-				.retrieve()
-				.body(MessagesResponse.class);
+				.exchange((sent, response) -> {
+					if (response.getStatusCode().isError()) {
+						// An error before the stream starts is an ordinary JSON error response.
+						throw response.createException();
+					}
+					InputStream body = response.getBody();
+					try {
+						return readStream(body, listener);
+					}
+					catch (IOException | RuntimeException stoppedEarly) {
+						TransportFailures.hangUp(body);
+						throw stoppedEarly;
+					}
+				});
 		}
 		catch (RestClientResponseException ex) {
 			// The API answered with a 4xx or 5xx status.
 			throw fromErrorResponse(ex);
 		}
 		catch (ResourceAccessException ex) {
-			// No answer at all: connection failure or timeout.
-			throw fromIoFailure(ex);
+			// No answer at all, or the connection failed while the answer was arriving.
+			throw fromIoFailure(ex, Duration.ofNanos(System.nanoTime() - start));
 		}
 		catch (RestClientException ex) {
-			// A 2xx answer whose body could not be read as JSON.
-			log.warn("Claude API returned an unreadable success response: {}", ex.getMessage());
+			log.warn("Claude API response could not be read: {}", ex.getMessage());
 			throw new ProviderException(Kind.UNAVAILABLE, "The Claude API returned a response that could not be read.",
 					ex);
 		}
+	}
 
-		if (response == null || response.content() == null) {
-			throw new ProviderException(Kind.UNAVAILABLE, "The Claude API returned an empty response.");
+	/**
+	 * Reads the event stream to its end. The format is server-sent events: lines of
+	 * {@code data: <json>}, with an empty line after each event. The {@code event:} lines
+	 * are skipped, because the JSON repeats the event type.
+	 * @throws IOException when the connection fails while reading; the caller of this
+	 * method turns that into a ProviderException
+	 */
+	private ChatResponse readStream(InputStream body, ChatListener listener) throws IOException {
+		BufferedReader lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+		StringBuilder data = new StringBuilder();
+		StringBuilder reply = new StringBuilder();
+		String model = null;
+		long inputTokens = 0;
+		long outputTokens = 0;
+		String stopReason = null;
+		boolean finished = false;
+
+		String line;
+		while (!finished && (line = lines.readLine()) != null) {
+			if (line.startsWith("data:")) {
+				data.append(line, 5, line.length());
+				continue;
+			}
+			if (!line.isEmpty() || data.isEmpty()) {
+				continue;
+			}
+			// An empty line: the event is complete.
+			StreamEvent event = parse(data.toString());
+			data.setLength(0);
+
+			switch (event.type()) {
+				case "message_start" -> {
+					if (event.message() != null) {
+						model = event.message().model();
+						StreamUsage usage = event.message().usage();
+						if (usage != null) {
+							inputTokens = orElse(usage.inputTokens(), inputTokens);
+							outputTokens = orElse(usage.outputTokens(), outputTokens);
+						}
+						listener.onUsage(model, inputTokens, outputTokens);
+					}
+				}
+				case "content_block_start" -> {
+					StreamBlock block = event.contentBlock();
+					if (block != null && "fallback".equals(block.type()) && block.to() != null) {
+						// The API handed a declined request to another model, which answers from here on.
+						model = block.to().model();
+						listener.onUsage(model, inputTokens, outputTokens);
+					}
+				}
+				case "content_block_delta" -> {
+					StreamDelta delta = event.delta();
+					if (delta != null && "text_delta".equals(delta.type()) && delta.text() != null
+							&& !delta.text().isEmpty()) {
+						reply.append(delta.text());
+						listener.onText(delta.text());
+					}
+				}
+				case "message_delta" -> {
+					if (event.delta() != null && event.delta().stopReason() != null) {
+						stopReason = event.delta().stopReason();
+					}
+					if (event.usage() != null) {
+						inputTokens = orElse(event.usage().inputTokens(), inputTokens);
+						outputTokens = orElse(event.usage().outputTokens(), outputTokens);
+						listener.onUsage(model, inputTokens, outputTokens);
+					}
+				}
+				case "message_stop" -> finished = true;
+				case "error" -> throw fromStreamError(event.error());
+				// "ping", "content_block_stop" and event types added later.
+				case null, default -> {
+				}
+			}
 		}
-		// A refusal is an HTTP 200 with no usable text, so it has to be checked before reading content.
-		if ("refusal".equals(response.stopReason())) {
+
+		if (!finished) {
+			log.warn("Claude API stream ended without a message_stop event.");
+			throw new ProviderException(Kind.UNAVAILABLE, "The Claude API ended its answer early.");
+		}
+		// A refusal is an HTTP 200 like any answer, so it has to be checked for.
+		if ("refusal".equals(stopReason)) {
 			throw new ProviderException(Kind.REFUSED, "Claude declined to answer this request.");
 		}
+		return new ChatResponse(reply.toString(), NAME, model, stopReasonOf(stopReason),
+				new ChatResponse.Usage(inputTokens, outputTokens));
+	}
 
-		String reply = response.content()
-			.stream()
-			.filter(block -> "text".equals(block.type()) && block.text() != null)
-			.map(ContentBlock::text)
-			.collect(Collectors.joining());
-		ChatResponse.Usage usage = (response.usage() != null)
-				? new ChatResponse.Usage(response.usage().inputTokens(), response.usage().outputTokens())
-				: new ChatResponse.Usage(0, 0);
-		return new ChatResponse(reply, NAME, response.model(), stopReasonOf(response.stopReason()), usage);
+	private static long orElse(Long count, long otherwise) {
+		return (count != null) ? count : otherwise;
+	}
+
+	private static StreamEvent parse(String json) {
+		try {
+			return JSON.readValue(json, StreamEvent.class);
+		}
+		catch (JacksonException ex) {
+			log.warn("Claude API sent an event that could not be read: {}", ex.getOriginalMessage());
+			throw new ProviderException(Kind.UNAVAILABLE, "The Claude API returned a response that could not be read.",
+					ex);
+		}
 	}
 
 	/**
@@ -142,8 +261,33 @@ public class ClaudeClient implements ChatProvider {
 			case 529 -> Kind.OVERLOADED;
 			default -> Kind.UNAVAILABLE;
 		};
+		return new ProviderException(kind, detailFor(kind, upstreamMessage), ex);
+	}
+
+	/**
+	 * Once the stream has started the status is already 200, so an error arrives as an
+	 * event instead. It names the same error types as the JSON error responses do.
+	 */
+	private ProviderException fromStreamError(ErrorDetail error) {
+		String type = (error != null) ? error.type() : null;
+		String upstreamMessage = (error != null) ? error.message() : null;
+		log.warn("Claude API error inside the stream: type={} message={}", type, upstreamMessage);
+
+		Kind kind = switch (type) {
+			case "invalid_request_error" -> Kind.REJECTED_REQUEST;
+			case "authentication_error", "billing_error", "permission_error", "not_found_error" -> Kind.MISCONFIGURED;
+			case "request_too_large" -> Kind.REQUEST_TOO_LARGE;
+			case "rate_limit_error" -> Kind.RATE_LIMITED;
+			case "timeout_error" -> Kind.TIMEOUT;
+			case "overloaded_error" -> Kind.OVERLOADED;
+			case null, default -> Kind.UNAVAILABLE;
+		};
+		return new ProviderException(kind, detailFor(kind, upstreamMessage));
+	}
+
+	private static String detailFor(Kind kind, String upstreamMessage) {
 		// Only errors about the caller's own input pass the provider's wording through.
-		String detail = switch (kind) {
+		return switch (kind) {
 			case REJECTED_REQUEST, REQUEST_TOO_LARGE ->
 				(upstreamMessage != null) ? upstreamMessage : "The Claude API rejected the request.";
 			case MISCONFIGURED -> "The Claude API did not accept the gateway's credentials or model.";
@@ -152,7 +296,6 @@ public class ClaudeClient implements ChatProvider {
 			case TIMEOUT -> "The Claude API timed out.";
 			default -> "The Claude API returned an error.";
 		};
-		return new ProviderException(kind, detail, ex);
 	}
 
 	private static ErrorResponse readErrorBody(RestClientResponseException ex) {
@@ -165,8 +308,8 @@ public class ClaudeClient implements ChatProvider {
 		}
 	}
 
-	private ProviderException fromIoFailure(ResourceAccessException ex) {
-		boolean timedOut = TransportFailures.kindOf(ex) == Kind.TIMEOUT;
+	private ProviderException fromIoFailure(ResourceAccessException ex, Duration elapsed) {
+		boolean timedOut = TransportFailures.kindOf(ex, elapsed, props.readTimeout()) == Kind.TIMEOUT;
 		log.warn("Claude API {}: {}", timedOut ? "timed out" : "could not be reached", ex.getMessage());
 		return timedOut ? new ProviderException(Kind.TIMEOUT, "The Claude API timed out.", ex)
 				: new ProviderException(Kind.UNAVAILABLE, "The Claude API could not be reached.", ex);

@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.FakeHttpServer;
+import com.aaronyalong.llmux.ProviderFixtures;
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
@@ -47,12 +48,8 @@ class ChatFallbackTests {
 
 	private static final FakeHttpServer ollama = new FakeHttpServer();
 
-	private static final String CLAUDE_ANSWER = """
-			{"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
-			 "content": [{"type": "text", "text": "Hi from Claude"}],
-			 "stop_reason": "end_turn",
-			 "usage": {"input_tokens": 12, "output_tokens": 34}}
-			""";
+	private static final String CLAUDE_ANSWER = ProviderFixtures.claudeStream("claude-opus-5-6", 12, 34, "end_turn",
+			"Hi from ", "Claude");
 
 	private static final String CLAUDE_OVERLOADED = """
 			{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}, "request_id": "req_test"}
@@ -68,11 +65,8 @@ class ChatFallbackTests {
 			 "request_id": "req_test"}
 			""";
 
-	private static final String OLLAMA_ANSWER = """
-			{"model": "qwen3.5:9b", "created_at": "2026-12-28T10:00:00.000000Z",
-			 "message": {"role": "assistant", "content": "Hi from Ollama"},
-			 "done": true, "done_reason": "stop", "prompt_eval_count": 11, "eval_count": 18}
-			""";
+	private static final String OLLAMA_ANSWER = ProviderFixtures.ollamaStream("qwen3.5:9b", 11, 18, "stop",
+			"Hi from ", "Ollama");
 
 	private static final String OLLAMA_ERROR = """
 			{"error": "the model failed to generate a response"}

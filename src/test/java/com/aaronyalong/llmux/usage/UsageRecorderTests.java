@@ -109,6 +109,31 @@ class UsageRecorderTests {
 	}
 
 	@Test
+	void aCompleteAnswerIsNotMarkedInterrupted() {
+		recorder.record(alfredKey, "claude", "claude-opus-5-6", 12, 34, Duration.ofMillis(5));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(usageRecords.findAll()).singleElement().satisfies(row -> assertThat(row.isInterrupted()).isFalse());
+	}
+
+	@Test
+	void savesAnAnswerThatWasCutShortWithTheCountsSeenAndAMark() {
+		// 12 input tokens are exact; 1 output token is what the provider had reported so far.
+		recorder.recordInterrupted(alfredKey, "claude", "claude-opus-5-6", 12, 1, Duration.ofMillis(5));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(usageRecords.findAll()).singleElement().satisfies(row -> {
+			assertThat(row.isInterrupted()).isTrue();
+			assertThat(row.getInputTokens()).isEqualTo(12);
+			assertThat(row.getOutputTokens()).isEqualTo(1);
+			// 12 x $4 + 1 x $20 per million tokens: priced from the counts that were seen.
+			assertThat(row.getCostUsd()).isEqualByComparingTo("0.000068");
+		});
+	}
+
+	@Test
 	void roundsTheDurationDownToWholeMilliseconds() {
 		recorder.record(alfredKey, "claude", "claude-opus-5-6", 1, 2, Duration.ofNanos(2_999_999));
 		entityManager.flush();

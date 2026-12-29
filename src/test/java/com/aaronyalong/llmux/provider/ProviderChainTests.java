@@ -40,6 +40,9 @@ class ProviderChainTests {
 
 		private Kind afterwards;
 
+		/** Passed to the listener on every call, before the call fails or answers. */
+		private List<String> textBeforeTheOutcome = List.of();
+
 		private final List<ProviderException> thrown = new ArrayList<>();
 
 		private int calls;
@@ -58,14 +61,23 @@ class ProviderChainTests {
 			return this;
 		}
 
+		ScriptedProvider firstSays(String... texts) {
+			textBeforeTheOutcome = List.of(texts);
+			return this;
+		}
+
 		@Override
 		public String name() {
 			return name;
 		}
 
 		@Override
-		public ChatResponse chat(String message) {
+		public ChatResponse chat(String message, ChatListener listener) {
 			calls++;
+			listener.onUsage(name + "-model", 10, 1);
+			for (String text : textBeforeTheOutcome) {
+				listener.onText(text);
+			}
 			Kind kind = failures.isEmpty() ? afterwards : failures.poll();
 			if (kind != null) {
 				ProviderException failure = new ProviderException(kind, name + " failed: " + kind);
@@ -275,6 +287,88 @@ class ProviderChainTests {
 			// Clear the flag, or the next test on this thread would start interrupted.
 			Thread.interrupted();
 		}
+	}
+
+	// From here on: a caller that is streaming.
+
+	@Test
+	void aStreamingCallerHearsTheTextAndGetsTheFinishedReply() {
+		primary.firstSays("Hi ", "there");
+		List<String> heard = new ArrayList<>();
+
+		ChatResponse response = chainOf(primary, fallback).chat("Hello", heard::add);
+
+		assertThat(heard).containsExactly("Hi ", "there");
+		assertThat(response.provider()).isEqualTo("primary");
+	}
+
+	@Test
+	void aStreamFallsBackWhileTheCallerHasBeenSentNothing() {
+		primary.alwaysFailsWith(Kind.OVERLOADED);
+		fallback.firstSays("Hi");
+		List<String> heard = new ArrayList<>();
+
+		ChatResponse response = chainOf(primary, fallback).chat("Hello", heard::add);
+
+		assertThat(response.provider()).isEqualTo("fallback");
+		assertThat(primary.calls).isEqualTo(3);
+		assertThat(heard).containsExactly("Hi");
+	}
+
+	@ParameterizedTest
+	@EnumSource(names = { "OVERLOADED", "MISCONFIGURED", "TIMEOUT" })
+	void aStreamThatFailsAfterTextWasSentIsNeitherRetriedNorSentElsewhere(Kind kind) {
+		primary.firstSays("Hi ").alwaysFailsWith(kind);
+		List<String> heard = new ArrayList<>();
+
+		assertThatExceptionOfType(StreamInterruptedException.class)
+			.isThrownBy(() -> chainOf(primary, fallback).chat("Hello", heard::add))
+			.satisfies(cut -> {
+				assertThat(cut.provider()).isEqualTo("primary");
+				// What the provider had reported before it failed.
+				assertThat(cut.model()).isEqualTo("primary-model");
+				assertThat(cut.inputTokens()).isEqualTo(10);
+				assertThat(cut.outputTokens()).isEqualTo(1);
+				assertThat(cut.failure()).isSameAs(primary.thrown.get(0));
+			});
+
+		// A second answer cannot be joined to half of a first one.
+		assertThat(heard).containsExactly("Hi ");
+		assertThat(primary.calls).isEqualTo(1);
+		assertThat(waits).isEmpty();
+		assertThat(fallback.calls).isZero();
+	}
+
+	@Test
+	void aCallerThatStopsListeningEndsTheCallAndIsNotAProviderFailure() {
+		primary.firstSays("Hi ", "there");
+		IllegalStateException callerHasGone = new IllegalStateException("the caller has gone");
+
+		assertThatExceptionOfType(StreamInterruptedException.class)
+			.isThrownBy(() -> chainOf(primary, fallback).chat("Hello", text -> {
+				throw callerHasGone;
+			}))
+			.satisfies(cut -> {
+				assertThat(cut.failure()).isNull();
+				assertThat(cut.getCause()).isSameAs(callerHasGone);
+				assertThat(cut.provider()).isEqualTo("primary");
+				assertThat(cut.inputTokens()).isEqualTo(10);
+			});
+
+		assertThat(primary.calls).isEqualTo(1);
+		assertThat(fallback.calls).isZero();
+	}
+
+	@Test
+	void aCallerThatIsNotStreamingStillGetsAFallbackAfterPartOfAnAnswer() {
+		// The provider produced text and then failed. Nothing had been passed on, so the
+		// usual rules apply to the end.
+		primary.firstSays("Hi ").alwaysFailsWith(Kind.OVERLOADED);
+
+		ChatResponse response = chainOf(primary, fallback).chat("Hello");
+
+		assertThat(response.provider()).isEqualTo("fallback");
+		assertThat(primary.calls).isEqualTo(3);
 	}
 
 	@Test

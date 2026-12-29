@@ -13,6 +13,9 @@ import org.springframework.validation.annotation.Validated;
 /**
  * Settings for the Claude provider, bound from {@code llmux.claude.*}.
  * The API key has no default: without it the app starts, and chat requests fail with a 503.
+ *
+ * @param readTimeout the most time a whole answer may take, from sending the request to
+ * its last piece. An answer that is still arriving when it runs out is cut off.
  */
 @ConfigurationProperties("llmux.claude")
 @Validated

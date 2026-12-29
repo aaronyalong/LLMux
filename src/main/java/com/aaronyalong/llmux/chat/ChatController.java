@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -22,9 +23,12 @@ public class ChatController {
 
 	private final UsageRecorder usage;
 
-	ChatController(ProviderChain providers, UsageRecorder usage) {
+	private final ChatStreamer streamer;
+
+	ChatController(ProviderChain providers, UsageRecorder usage, ChatStreamer streamer) {
 		this.providers = providers;
 		this.usage = usage;
+		this.streamer = streamer;
 	}
 
 	/**
@@ -37,9 +41,18 @@ public class ChatController {
 	 *
 	 * <p>The usage row names the provider that answered. The duration is what the caller
 	 * waited for the providers: it includes attempts that failed and the waits between them.
+	 *
+	 * <p>The return type is {@code Object} because there are two kinds of answer. Spring
+	 * looks at what is actually returned: a {@link ChatResponse} is written as JSON, an
+	 * {@link SseEmitter} keeps the response open as an event stream. The key, the rate
+	 * limit, the budget and the request body have all been checked by the time either is
+	 * chosen, so those fail as ordinary HTTP errors for a streaming caller too.
 	 */
 	@PostMapping("/chat")
-	ChatResponse chat(@AuthenticationPrincipal ApiKey apiKey, @Valid @RequestBody ChatRequest request) {
+	Object chat(@AuthenticationPrincipal ApiKey apiKey, @Valid @RequestBody ChatRequest request) {
+		if (request.wantsStream()) {
+			return streamer.start(apiKey, request.message());
+		}
 		long start = System.nanoTime();
 		ChatResponse response = providers.chat(request.message());
 		Duration duration = Duration.ofNanos(System.nanoTime() - start);

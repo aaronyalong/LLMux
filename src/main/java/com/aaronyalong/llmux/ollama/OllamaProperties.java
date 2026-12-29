@@ -18,7 +18,8 @@ import org.springframework.validation.annotation.Validated;
  * model answers much sooner without it. Only a model that supports thinking accepts
  * {@code true}; Ollama answers 400 otherwise. Every model accepts {@code false}.
  * @param connectTimeout short, because a local server either accepts at once or is not running
- * @param readTimeout long, because the first call after a pause also loads the model into memory
+ * @param readTimeout the most time a whole answer may take, from sending the request to
+ * its last piece. Long, because the first call after a pause also loads the model into memory.
  */
 @ConfigurationProperties("llmux.ollama")
 @Validated

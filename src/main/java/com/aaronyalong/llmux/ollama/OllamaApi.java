@@ -15,7 +15,7 @@ final class OllamaApi {
 	}
 
 	/**
-	 * @param stream sent as false every time: Ollama streams unless told not to
+	 * @param stream sent as true every time: the answer is read as it is produced
 	 * @param think sent every time, because a model that can think does so unless told not to
 	 */
 	record ChatRequest(String model, List<Message> messages, boolean stream, boolean think) {
@@ -29,10 +29,14 @@ final class OllamaApi {
 	}
 
 	/**
-	 * The counts are objects, not primitives, so that a count Ollama leaves out is seen
-	 * as missing instead of failing the whole reply.
+	 * One line of the answer. Ollama streams one JSON object per line: each carries the
+	 * next piece of text in {@code message.content}, and the last one has {@code done}
+	 * true, the stop reason and the token counts. A failure in the middle of an answer is
+	 * a line with only {@code error}.
 	 *
-	 * @param done true when the reply is complete
+	 * <p>The counts are objects, not primitives, because all lines but the last leave them out.
+	 *
+	 * @param done true on the last line of a complete answer
 	 * @param doneReason why the model stopped, for example "stop" or "length"
 	 * @param promptEvalCount tokens in the prompt
 	 * @param evalCount tokens the model generated
@@ -43,7 +47,8 @@ final class OllamaApi {
 			Boolean done,
 			@JsonProperty("done_reason") String doneReason,
 			@JsonProperty("prompt_eval_count") Long promptEvalCount,
-			@JsonProperty("eval_count") Long evalCount) {
+			@JsonProperty("eval_count") Long evalCount,
+			String error) {
 	}
 
 	/** Every error has this one shape: {@code {"error": "..."}}. */

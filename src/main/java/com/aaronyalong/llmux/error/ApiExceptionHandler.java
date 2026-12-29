@@ -34,6 +34,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler(ProviderException.class)
 	ProblemDetail handleProviderException(ProviderException ex) {
+		return problemFor(ex);
+	}
+
+	/**
+	 * The problem a provider failure is reported as. Public and static because a streamed
+	 * answer reports the same problem, as an event, without an exception reaching this class.
+	 */
+	public static ProblemDetail problemFor(ProviderException ex) {
 		HttpStatus status = switch (ex.kind()) {
 			case REJECTED_REQUEST -> HttpStatus.BAD_REQUEST;
 			case REQUEST_TOO_LARGE -> HttpStatus.CONTENT_TOO_LARGE;

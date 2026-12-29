@@ -433,3 +433,72 @@ prompt "Reply with the single word: ready")
 - An enum with `@JsonValue` on a method is written to JSON as that method's result, not as
   the constant's name.
 - `case null, default ->` lets a `switch` on a `String` handle null without a separate check.
+
+### Step 3: streaming
+
+**Decisions** (2026-12-28)
+- A request with `"stream": true` is answered as server-sent events: `delta` for each piece
+  of text, then one `done` (provider, model, stop reason, usage) or one `error`. Without the
+  flag the reply is one JSON object, as before.
+- The providers always read the upstream answer as a stream (Claude: server-sent events,
+  Ollama: one JSON object per line), also for a caller that did not ask for one. There is
+  one code path per provider, and the plain reply is the pieces joined.
+- A provider is given a `ChatListener`, not the `Consumer<String>` from the proposal. It
+  hears the text and also the model and token counts as they become known, because a
+  stream that is cut short needs the counts seen so far for its usage row.
+- Retries and fallback stop once text has reached the caller. A failure after that ends
+  the stream with an `error` event and is not sent to another provider.
+- An error before the stream starts is an ordinary HTTP error. After that the status is
+  already 200, so the error is an event with the same body an HTTP error would have had.
+- A stream that is cut short (the provider failed after text, or the caller hung up) gets
+  a usage row with `interrupted = true` (migration V7) and the counts seen so far. For
+  Claude that is the exact input count and an output count that is too low; for Ollama it
+  is zero tokens. This is a second way usage can be under-counted, and it is in the README.
+- When the model changes inside a Claude stream (a `fallback` block), the usage row and the
+  `done` event name the model that took over.
+- `stream` is a `Boolean`, not a `boolean`, in the request record. Jackson 3 rejects a
+  missing value for a primitive, which made every request without the field a 400.
+- The HTTP client's read timeout limits the whole answer (10 minutes for Claude, 5 for
+  Ollama), not the wait for the first byte. When it fires in the middle of a body the
+  error is a plain "closed", so the clients call it a timeout when the time since the
+  request was sent has reached the limit. A timeout is still neither retried nor sent to
+  another provider.
+- When reading stops early, the client closes the response body itself before Spring
+  closes the response (`TransportFailures.hangUp`). See the first point under "Learned".
+- The bearer filter also saves who is calling on the request
+  (`RequestAttributeSecurityContextRepository`), and the rate-limit and budget interceptors
+  skip the async dispatch. See the second point under "Learned".
+
+**Known limitations (also in the README)**
+- Interrupted streams under-count usage, as above.
+- A caller's hang-up is noticed only when the next piece of text is sent, and never for a
+  request that is not streamed.
+
+**Checked** (repeatable with `./mvnw test`; 298 tests)
+- Over a real connection: the first `delta` reaches the caller while the fake provider
+  still has pieces to send, and when the caller closes the socket the fake provider sees
+  its own connection closed before it has sent the whole answer.
+- Each of these, removed by hand, made a test fail, and was put back: `hangUp` in the
+  Claude and the Ollama client, the async-dispatch check in each interceptor, and saving
+  the caller on the request in the bearer filter.
+
+**Learned**
+- Closing a `RestClient` response reads the rest of the body first, so that the connection
+  can be used again. For a stream nobody is listening to any more, that means reading, and
+  paying for, the rest of the answer. A test with a slow fake provider found this: the
+  caller had hung up, and the gateway was still reading when the test gave up 5 s later.
+  Closing the body's `InputStream` directly closes the connection instead.
+- An `SseEmitter` is a response that stays open: the controller returns it at once and
+  another thread writes events into it. It is the counterpart of FastAPI's
+  `StreamingResponse` over a generator, except that the writing is pushed from a thread of
+  my choosing, not pulled by the server. Here that thread is a virtual thread per stream.
+- When such a response ends, the web server sends the request through the filters and
+  interceptors one more time (an "async dispatch"). A `OncePerRequestFilter` does not run
+  on that pass, so the request arrived at the authorization rule as anonymous and was
+  refused after the response had already been sent. The interceptors did run on that pass,
+  and would have counted every stream as two requests.
+- MockMvc gives a test the whole response when it is over. To see that text arrives early,
+  or what a hang-up does, a test needs the real server on a port and a real socket.
+- The only sign that a caller has gone is a write that fails. There is no event for it.
+- `exchange()` on a `RestClient` hands over the response while its body is still arriving;
+  `retrieve()` reads it to the end first.

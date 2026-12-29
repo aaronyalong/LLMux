@@ -1,5 +1,6 @@
 package com.aaronyalong.llmux.budget;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -20,6 +21,12 @@ class BudgetInterceptor implements HandlerInterceptor {
 
 	@Override
 	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+		// A streamed answer passes through here twice: when the request arrives, and once
+		// more when the stream has ended and the web server finishes the request (an "async
+		// dispatch"). The second pass is not a new request and must not be checked again.
+		if (request.getDispatcherType() == DispatcherType.ASYNC) {
+			return true;
+		}
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 		if (authentication instanceof ApiKeyAuthentication project) {
 			budgets.check(project.getPrincipal().getProject());
