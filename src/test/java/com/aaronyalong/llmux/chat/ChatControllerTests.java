@@ -47,6 +47,8 @@ class ChatControllerTests {
 
 	private final Project alfred = new Project("alfred");
 
+	private ApiKey apiKey;
+
 	@Autowired
 	private MockMvcTester mvc;
 
@@ -61,7 +63,7 @@ class ChatControllerTests {
 
 	@BeforeEach
 	void knowOneKey() {
-		ApiKey apiKey = mock(ApiKey.class);
+		apiKey = mock(ApiKey.class);
 		given(apiKey.getProject()).willReturn(alfred);
 		given(apiKeys.findActive(KEY)).willReturn(Optional.of(apiKey));
 	}
@@ -141,9 +143,9 @@ class ChatControllerTests {
 				 "stopReason": "end_turn",
 				 "usage": {"inputTokens": 12, "outputTokens": 34}}
 				""");
-		// One usage record, for the project the key belongs to.
+		// One usage record, for the key the caller sent.
 		then(usage).should()
-			.record(same(alfred), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
+			.record(same(apiKey), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
 	}
 
 	@Test

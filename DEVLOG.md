@@ -185,3 +185,26 @@ project to the usage recorder. 401 and 403 answers are problem JSON like every o
   such dispatch, so that needed a test over real HTTP (`webEnvironment = RANDOM_PORT`).
 - In Boot 4 a `@WebMvcTest` slice does not include Spring Security's setup. `@EnableWebSecurity`
   on the config class plus `@Import(SecurityConfig.class)` in the test brings it in.
+
+### Step 2: every usage row has a project and a key
+
+**Done:** Migration `V4__require_project_and_key_in_usage_log.sql` deletes usage rows without
+a project, makes `project_id` `NOT NULL`, and adds `api_key_id` as a `NOT NULL` foreign key to
+`api_keys`. `UsageRecorder` now takes the `ApiKey` the caller authenticated with.
+
+**Decisions**
+- Both columns stay. `api_key_id` says which key made the call (useful when one key leaks);
+  `project_id` is what budgets will sum over. The recorder reads the project from the key, so
+  the two cannot disagree.
+- A row that has a project but no key makes the migration stop instead of being deleted or
+  guessed at: only rows without a project were agreed to be removable. None existed.
+- No index on these columns yet. Phase 5 adds the one its queries need.
+
+**Learned**
+- On PostgreSQL, Flyway runs each migration in one transaction, and DDL is transactional
+  there. A migration that fails halfway leaves no trace, not even its earlier `DELETE`.
+- Never edit an applied migration: tightening `V3` is a new file, `V4`.
+- Adding a `NOT NULL` column without a default only works on a table with no rows.
+- A migration that changes existing data needs a test that starts with data. Flyway can be
+  run by hand in a test (`Flyway.configure()...target("3")`) to stop at an older version,
+  insert old-style rows, and then migrate the rest.

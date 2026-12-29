@@ -41,7 +41,7 @@ public class ChatController {
 		ChatResponse response = claude.chat(request.message());
 		Duration duration = Duration.ofNanos(System.nanoTime() - start);
 
-		usage.record(apiKey.getProject(), ClaudeClient.PROVIDER, response.model(), response.usage().inputTokens(),
+		usage.record(apiKey, ClaudeClient.PROVIDER, response.model(), response.usage().inputTokens(),
 				response.usage().outputTokens(), duration);
 		return response;
 	}

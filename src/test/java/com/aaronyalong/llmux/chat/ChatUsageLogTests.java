@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
+import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
@@ -58,12 +59,16 @@ class ChatUsageLogTests {
 
 	private Project alfred;
 
+	private Long alfredKeyId;
+
 	private String alfredKey;
 
 	@BeforeEach
 	void createAProjectWithAKey() {
 		alfred = projects.save(new Project("alfred"));
-		alfredKey = apiKeys.issue(alfred).key();
+		IssuedApiKey issued = apiKeys.issue(alfred);
+		alfredKeyId = issued.id();
+		alfredKey = issued.key();
 	}
 
 	@AfterEach
@@ -82,6 +87,10 @@ class ChatUsageLogTests {
 
 	private Long projectIdOfTheOnlyRow() {
 		return jdbc.sql("SELECT project_id FROM usage_log").query(Long.class).single();
+	}
+
+	private Long keyIdOfTheOnlyRow() {
+		return jdbc.sql("SELECT api_key_id FROM usage_log").query(Long.class).single();
 	}
 
 	@Test
@@ -104,6 +113,22 @@ class ChatUsageLogTests {
 			assertThat(row.getDurationMs()).isBetween(60L, 10_000L);
 		});
 		assertThat(projectIdOfTheOnlyRow()).isEqualTo(alfred.getId());
+		assertThat(keyIdOfTheOnlyRow()).isEqualTo(alfredKeyId);
+	}
+
+	@Test
+	void aCallIsLoggedForTheKeyThatMadeIt() {
+		IssuedApiKey second = apiKeys.issue(alfred);
+		given(claude.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+
+		postChat(second.key(), """
+				{"message": "Hello"}
+				""");
+
+		// Same project, but the row names the second key, not the first.
+		assertThat(projectIdOfTheOnlyRow()).isEqualTo(alfred.getId());
+		assertThat(keyIdOfTheOnlyRow()).isEqualTo(second.id()).isNotEqualTo(alfredKeyId);
 	}
 
 	@Test

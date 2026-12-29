@@ -2,6 +2,7 @@ package com.aaronyalong.llmux.usage;
 
 import java.time.Instant;
 
+import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.project.Project;
 
 import jakarta.persistence.Column;
@@ -26,10 +27,15 @@ public class UsageRecord {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	/** Null until Phase 4: without authentication the caller's project is unknown. */
-	@ManyToOne(fetch = FetchType.LAZY)
-	@JoinColumn(name = "project_id", updatable = false)
+	/** The project the call is counted against: always the project of {@link #apiKey}. */
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "project_id", nullable = false, updatable = false)
 	private Project project;
+
+	/** The key the caller authenticated with. */
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "api_key_id", nullable = false, updatable = false)
+	private ApiKey apiKey;
 
 	@Column(nullable = false, updatable = false, length = 32)
 	private String provider;
@@ -55,9 +61,11 @@ public class UsageRecord {
 	protected UsageRecord() {
 	}
 
-	UsageRecord(Project project, String provider, String model, long inputTokens, long outputTokens,
+	/** The project is taken from the key, so the two columns cannot disagree. */
+	UsageRecord(ApiKey apiKey, String provider, String model, long inputTokens, long outputTokens,
 			long durationMs) {
-		this.project = project;
+		this.apiKey = apiKey;
+		this.project = apiKey.getProject();
 		this.provider = provider;
 		this.model = model;
 		this.inputTokens = inputTokens;
@@ -72,6 +80,10 @@ public class UsageRecord {
 
 	public Project getProject() {
 		return project;
+	}
+
+	public ApiKey getApiKey() {
+		return apiKey;
 	}
 
 	public String getProvider() {
