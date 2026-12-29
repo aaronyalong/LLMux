@@ -1,6 +1,55 @@
-# Development database and Redis only. Start them with: docker compose up -d
-# The database password is read from .env (ignored by git); see .env.example.
+# Two ways to use this file:
+#
+#   docker compose up -d                          PostgreSQL and Redis only, for running
+#                                                 the gateway with ./mvnw spring-boot:run
+#   docker compose --profile app up -d --build    the gateway as well, built from the
+#                                                 Dockerfile, on http://localhost:8080
+#
+# The secrets are read from .env (ignored by git); see .env.example.
 services:
+  app:
+    # A service with a profile is left out unless that profile is asked for.
+    profiles: ["app"]
+    build: .
+    image: llmux:local
+    environment:
+      # Inside the compose network the other services are reached by their names, on the
+      # ports they listen on in their own containers, not the ports published below.
+      LLMUX_DB_URL: jdbc:postgresql://postgres:5432/llmux
+      LLMUX_DB_USER: llmux
+      LLMUX_DB_PASSWORD: ${LLMUX_DB_PASSWORD:?Set LLMUX_DB_PASSWORD in .env}
+      LLMUX_REDIS_HOST: redis
+      LLMUX_REDIS_PORT: "6379"
+      # Passed in when the container starts. Neither is in the image.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLMUX_ADMIN_TOKEN: ${LLMUX_ADMIN_TOKEN:-}
+      # No fallback by default: "localhost" in a container is the container itself, so
+      # the Ollama on this machine is out of reach until it is told to listen for it.
+      # The README says how to turn the fallback on.
+      LLMUX_PROVIDERS: ${LLMUX_PROVIDERS:-claude}
+      LLMUX_OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      # Gives this machine a name inside the container. Only the Ollama fallback uses it.
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      # Start only when both answer their health checks: the gateway stops at startup
+      # if it cannot reach the database.
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    # The JVM takes up to three quarters of this for its heap (see the Dockerfile).
+    mem_limit: 1g
+    healthcheck:
+      # Shows that the gateway is up and answering. It does not check the database or Redis.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
   postgres:
     # Keep the version in step with TestcontainersConfiguration.
     image: postgres:18

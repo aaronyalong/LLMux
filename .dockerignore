@@ -1,0 +1,19 @@
+# What "docker build" must not be given. Everything in the build directory is sent to
+# Docker before the Dockerfile runs, and a COPY can only copy what was sent.
+
+# Secrets and local-only files: these must never end up in an image layer.
+.env
+CLAUDE.md
+.claude/
+
+# Not needed for the build.
+.git/
+.github/
+.vscode/
+.idea/
+target/
+loadtest/
+*.md
+compose*.yaml
+Dockerfile
+.dockerignore

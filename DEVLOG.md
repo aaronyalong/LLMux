@@ -502,3 +502,57 @@ prompt "Reply with the single word: ready")
 - The only sign that a caller has gone is a write that fails. There is no event for it.
 - `exchange()` on a `RestClient` hands over the response while its body is still arriving;
   `retrieve()` reads it to the end first.
+
+## Phase 7: Docker Compose, CI, load test (started 2026-12-28)
+
+### Step 1: an image of the gateway, and compose running all three
+
+**Decisions**
+- The `Dockerfile` has two stages: a JDK 21 image builds the jar with the Maven wrapper, and
+  a JRE 21 image runs it as a user that is not root. Java 21 is what `pom.xml` builds for;
+  my own machine runs the tests on Java 25.
+- `pom.xml` is copied and its dependencies are downloaded before the sources are copied, so
+  a code change does not download them again. The jar is unpacked into Spring Boot's
+  layers, so a code change also replaces only a small layer of the final image.
+- The tests do not run in the image build: they need Docker for PostgreSQL and Redis, and
+  there is none inside a build.
+- The gateway is a service in the existing `compose.yaml` under the profile `app`. Without
+  the profile the file does what it did before.
+- The secrets reach the container as environment variables when it starts. `.dockerignore`
+  keeps `.env`, `CLAUDE.md` and `.claude/` out of the build altogether.
+- The container runs with `llmux.providers=claude`. The host's Ollama listens on loopback
+  only, and making it listen wider is a choice about the machine, not about this project.
+  `LLMUX_PROVIDERS=claude,ollama` in `.env` is the switch.
+- The health check calls `/ping`. It shows that the gateway answers, not that the database
+  and Redis do. A fuller check would need the Actuator starter, which is not added.
+- The container has a memory limit of 1 GB and the JVM may use 75% of it for its heap.
+
+**Checked by hand** (2026-12-28, under another compose project name, with other ports and
+throwaway secrets)
+- All three containers became healthy, and Flyway applied the seven migrations.
+- `/ping` answered 200 and a chat call without a key 401. A project and a key were created
+  through the admin API. A chat call with that key reached the provider step and failed
+  there with 502, because the Claude address was a closed port on purpose.
+- The image has no `.env`, no `CLAUDE.md` and no Java sources, and the process runs as
+  uid 10001.
+- From inside the container, the host's Ollama port did not answer, and a test listener on
+  all of the host's interfaces did.
+- `docker stop` ended with "Graceful shutdown complete" in half a second.
+
+**Learned**
+- `localhost` in a container is that container. Other compose services are reached by
+  their service names, on the port they listen on inside their own container
+  (`postgres:5432`), not on the port published to the host (`5434`).
+- Compose reads `.env` to fill in the `${...}` in `compose.yaml`. A variable reaches a
+  container only when that service's `environment:` names it. In the container Spring then
+  binds `LLMUX_PROVIDERS` to `llmux.providers` by itself (relaxed binding).
+- `jarmode=tools ... extract --layers` names the unpacked jar after the jar it came from.
+  My first image had `llmux-0.0.1-SNAPSHOT.jar` where the `ENTRYPOINT` expected
+  `application.jar`; the fix was to give the jar a fixed name before unpacking it.
+- The `ENTRYPOINT` in list form makes java process 1, so `docker stop` signals the JVM
+  directly. Spring Boot then finishes the requests in flight before it exits.
+- The JVM takes a quarter of the memory it can see for its heap by default. In a container
+  with a limit, `-XX:MaxRAMPercentage` raises that share.
+- A compose service with `profiles:` is skipped unless the profile is named, and
+  `depends_on` with `condition: service_healthy` waits for a health check, not just for the
+  container to start.

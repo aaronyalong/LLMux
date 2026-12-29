@@ -40,6 +40,33 @@ pull the configured model (`ollama pull qwen3.5:9b`). To run without it, set
 `./mvnw test` runs the tests. They start their own PostgreSQL and Redis in Docker and
 never call the real Claude API or a real Ollama.
 
+## Running it in Docker
+
+The same `compose.yaml` can also build and run the gateway itself, next to PostgreSQL
+and Redis. This needs only Docker, not Java:
+
+```
+cp .env.example .env                           # then fill in the values
+docker compose --profile app up -d --build     # the gateway is on http://localhost:8080
+docker compose --profile app down              # stop all three; the database is kept
+```
+
+- Without `--profile app`, the file starts PostgreSQL and Redis only, as above.
+- The image is built by the `Dockerfile`. The tests do not run during the build.
+- The secrets are passed in from `.env` when the container starts. None is in the image.
+- The gateway's port is published on this machine only (`127.0.0.1:8080`).
+
+**The fallback is off in the container.** It runs with `llmux.providers=claude`,
+because `localhost` in a container is the container itself and an Ollama on the host
+normally accepts connections from the host only. To turn the fallback on:
+
+1. Make Ollama listen for other machines: set `OLLAMA_HOST=0.0.0.0` for the Ollama
+   server and restart it. It then accepts connections on every network interface of
+   the machine, so do this only behind a firewall.
+2. Add `LLMUX_PROVIDERS=claude,ollama` to `.env` and start the stack again.
+
+The container reaches the host's Ollama at `http://host.docker.internal:11434`.
+
 ## Providers and fallback
 
 `llmux.providers=claude,ollama` lists the providers in the order they are tried. The
