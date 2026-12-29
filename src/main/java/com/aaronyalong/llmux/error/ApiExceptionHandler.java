@@ -18,6 +18,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.aaronyalong.llmux.ratelimit.RateLimitedException;
+import com.aaronyalong.llmux.ratelimit.RateLimiterUnavailableException;
+
 /**
  * Turns exceptions from any controller into RFC 9457 "problem" JSON responses.
  * The base class already does this for Spring's own errors (malformed JSON, wrong
@@ -42,6 +45,25 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		};
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, ex.getMessage());
 		problem.setProperty("code", "provider_" + ex.kind().name().toLowerCase(Locale.ROOT));
+		return problem;
+	}
+
+	/** 429 from the gateway's own limit. A 429 passed on from the provider has code provider_rate_limited. */
+	@ExceptionHandler(RateLimitedException.class)
+	ResponseEntity<ProblemDetail> handleRateLimited(RateLimitedException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+		problem.setProperty("code", "rate_limited");
+		// Whole seconds, rounded up, and at least 1: "retry after 0 seconds" would be wrong.
+		long seconds = Math.max(1, (ex.retryAfter().toMillis() + 999) / 1000);
+		return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+			.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+			.body(problem);
+	}
+
+	@ExceptionHandler(RateLimiterUnavailableException.class)
+	ProblemDetail handleRateLimiterUnavailable(RateLimiterUnavailableException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+		problem.setProperty("code", "rate_limiter_unavailable");
 		return problem;
 	}
 

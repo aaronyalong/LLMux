@@ -17,7 +17,7 @@ import com.aaronyalong.llmux.claude.ClaudeProperties;
  * context could reach the real API.
  */
 @SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class LlmuxApplicationTests {
 
 	@Autowired

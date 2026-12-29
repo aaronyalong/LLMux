@@ -23,6 +23,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
+import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.chat.ChatResponse;
 import com.aaronyalong.llmux.claude.ClaudeClient;
@@ -36,7 +37,7 @@ import com.jayway.jsonpath.JsonPath;
 @SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"LLMUX_ADMIN_TOKEN=" + AdminEndpointsTests.ADMIN_TOKEN })
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 @ExtendWith(OutputCaptureExtension.class)
 class AdminEndpointsTests {
 

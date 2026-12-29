@@ -241,3 +241,40 @@ The role is given by the token in `LLMUX_ADMIN_TOKEN`. This completes Phase 4.
 - `OutputCaptureExtension` lets a test read everything the application logged, which is how
   "the key is never logged" became a test instead of a promise.
 - `String.equals` returns at the first different character, so it must not be used on secrets.
+
+## Phase 5: rate limits and monthly budgets (started 2026-12-28)
+
+### Step 1: rate limit per project, in Redis
+
+**Done:** `spring-boot-starter-data-redis`, a Redis service in `compose.yaml`, and a token-bucket
+limit on `/v1/**`: `RateLimiter` runs a Lua script in Redis, and `RateLimitInterceptor` calls it
+before the controller. Over the limit is a 429 with `Retry-After` and code `rate_limited`.
+
+**Decisions**
+- Token bucket: a burst of 10 requests, refilled at 30 per minute. Two numbers describe bursty
+  callers, and there is no double allowance at a window boundary as with fixed windows.
+- Per project, not per key: a second key or a key rotation must not double the allowance.
+- The bucket lives in Redis as a hash (`tokens`, `updated_ms`) that expires once it would be
+  full again. Time comes from the Redis server, so several gateway instances would agree.
+- When Redis cannot be reached, requests are let through (`on-redis-failure=allow`) and one
+  error is logged per minute. The monthly budget stays as the cap on spending. `deny` refuses
+  chat requests with 503 instead.
+- Redis timeouts are 250 ms, so a Redis that does not answer costs a request little.
+- Enforced in a `HandlerInterceptor`, not in the security filter chain: it needs the
+  authenticated project, and its exception goes through the normal error handling.
+- Every authenticated request to `/v1/**` takes a token, including one that then fails
+  validation. Requests without a valid key take none.
+- The development Redis has no password and no volume: it holds only counters, and its port
+  is published on this machine only.
+- Limits are the same for every project for now. Per-project values come with budgets.
+
+**Learned**
+- Redis runs a Lua script atomically, which is what makes "read, refill, take" safe when
+  requests arrive together. A test sends 100 at once and exactly 10 get through.
+- `StringRedisTemplate` is auto-configured from `spring.data.redis.*` and connects on first
+  use, so the application starts without Redis.
+- A `HandlerInterceptor` runs inside Spring MVC, after the security filters and before the
+  controller; a `WebMvcConfigurer` bean registers it for a path pattern.
+- `@ServiceConnection(name = "redis")` on a `GenericContainer` wires a Testcontainers Redis.
+- `@WebMvcTest` slices do not load `RateLimitConfig`, so they run without the limit; the
+  limit is tested against the whole application.

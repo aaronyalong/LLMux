@@ -1,5 +1,5 @@
-# Development database only. Start it with: docker compose up -d
-# The password is read from .env (ignored by git); see .env.example.
+# Development database and Redis only. Start them with: docker compose up -d
+# The database password is read from .env (ignored by git); see .env.example.
 services:
   postgres:
     # Keep the version in step with TestcontainersConfiguration.
@@ -15,6 +15,19 @@ services:
       - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U llmux -d llmux"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    # Holds only rate-limit counters, which rebuild themselves, so there is no volume and
+    # no password; the port is published on this machine only.
+    # Keep the version in step with RedisTestcontainersConfiguration.
+    image: redis:8
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10

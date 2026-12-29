@@ -16,6 +16,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 
@@ -26,7 +27,7 @@ import com.aaronyalong.llmux.apikey.ApiKeyService;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
 		properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class SecurityOverHttpTests {
 
 	@LocalServerPort
