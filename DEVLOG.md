@@ -655,3 +655,88 @@ throwaway secrets)
   could: a running JVM cannot remove a variable from its own environment.
 - Spring Boot's parent pom already manages Surefire and its version. A `<plugin>` block
   with only `<configuration>` adjusts it without adding anything.
+
+### Step 3: a load test against a fake provider
+
+**Decisions** (2026-12-29)
+- Everything for it is in `loadtest/`, and one command runs it: `./loadtest/run.sh`.
+  It is not part of CI and not part of the Maven build. No dependency was added to the
+  project; the test uses Docker images (k6 2.4.0, PostgreSQL, Redis, Temurin) and `python3`.
+- The fake provider is one Java file run by the JDK's source launcher, with only the
+  JDK's own HTTP server. It answers `POST /v1/messages` with a fixed Claude event stream
+  (12 input and 34 output tokens) after a delay the test sets, and counts requests and the
+  most calls it held at once.
+- A real provider is out of reach in four ways: the load test has its own compose file
+  with a made-up key written into it; the Claude address is the fake's; the Docker network
+  is `internal`, and `run.sh` stops when the gateway can reach the internet; and each
+  scenario stops unless the first answer carries the fake's marker text.
+- The gateway that is measured is the committed one. `run.sh` writes into
+  `environment.txt` whether `src`, `pom.xml` and the `Dockerfile` are unchanged since
+  the commit it names.
+- Each run begins with an empty database and Redis and makes its projects and keys
+  through the admin endpoints. The throughput projects get limits so high they never apply
+  (the limiter and the budget check still run on every request); the limiter scenarios
+  use the default limits.
+- Each step: 30 s of load that is thrown away, then 60 s that are measured. Three runs;
+  the report shows the median and the lowest and highest run. Counts that should be exact
+  are shown for every run.
+- CPU limits on every container, 2 CPUs for the gateway. Without them the result would
+  mostly say how many cores the laptop has.
+- `report.py` writes the tables from k6's files, into `summary.md` and between two marker
+  lines in the README. The result files of the full runs are committed under
+  `loadtest/results/`; logs and quick checks go to `loadtest/.out/`, which git ignores.
+- Callers are "closed loop": each sends its next request when the last one is answered.
+  That measures how much the gateway can do. It hides queueing delay, which only shows
+  with requests arriving at a fixed rate; the steady limiter scenario does use a fixed rate.
+- Streaming is left out: k6 waits for the whole answer, so it cannot time the first piece.
+- I changed nothing in the gateway to get better numbers. What the test found is written
+  down below and in the README; what to do about it is a later decision.
+
+**Learned**
+- The JDK's built-in HTTP server leaves Nagle's algorithm on. Each answer then waited
+  about 40 ms for the client's delayed acknowledgement, and my first "straight to the fake
+  provider" numbers were all 41 ms. `-Dsun.net.httpserver.nodelay=true` (set in the fake
+  provider's code) removes it. A baseline that slow would have made the gateway look free.
+- k6 hands the value `setup()` returns to the summary function. Mine held the issued API
+  key, so the first summary file had a key in it. The result files now keep the metrics
+  only. No file under `loadtest/results/` contains a key (checked with `grep llmux_`).
+- k6 only reports a metric for one scenario when a threshold names it, so the scripts
+  carry thresholds that can never fail, such as `max>=0`.
+- A container's CPU limit works in 100 ms periods: with `cpus: 2` it may use 200 ms of
+  CPU time in each, and when that is used up it is stopped until the next period. A
+  request caught by such a stop waits out the rest of the period. `cpu.stat` in the
+  container's cgroup counts the periods and how many ended in a stop. In short trial
+  runs it was the gateway that got stopped (the JVM was still compiling); in the
+  measured minutes it was the database, in every period from 4 callers up.
+- Short runs gave a different picture from long ones. In 10-second trials the gateway
+  looked like the limit, at its 2 CPUs. After 30 seconds of warm-up it used about a
+  third of that, and the database was the limit. The 30 seconds that are thrown away
+  matter.
+- Tomcat serves each request on one of 200 threads by default, and a thread stays with
+  its request while the provider is working. That is the limit on calls in flight.
+
+**Measured** (repeatable: `./loadtest/run.sh`; the numbers are in the README and in
+`loadtest/results/2026-12-29-c3b891e/`)
+- Three runs, 66 result files, no failed request in any step. The three runs agree
+  closely.
+- The rate limiter's counts are the expected ones in every run.
+- The database is the limit on throughput from 4 callers up, and each measured minute is
+  slower in its second half than in its first.
+- With a provider that takes 2 seconds and 300 callers, the provider held 200 calls at
+  most.
+
+**Seen once by hand, not part of the repeatable run**
+- The budget check's statement (the sum of a project's cost for the month), timed with
+  `EXPLAIN ANALYZE` on the load test's database: about 1 ms for a project with about
+  3,500 rows and 10 to 12 ms for one with about 33,000. An earlier look gave about 3 ms
+  at 13,000 rows and a little over 4 ms at 31,000.
+- A new project's latency with one caller was 2.9 ms (p50) before and 3.2 ms after another
+  project had been given 33,000 rows. So it is the project's own rows that count.
+- The gateway reuses its connections to the provider: the fake provider accepted 36
+  connections for about 8,100 requests.
+- I did not time the other statements of a request (the key lookup and the insert), so
+  "the budget check is the cause" is the likely reading, not a proven one.
+
+**Open, for a later decision**
+- A running total per project and month (in Redis, or a small table) in place of the sum.
+- Virtual threads for request handling, to lift the 200 calls in flight.

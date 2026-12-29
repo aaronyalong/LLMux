@@ -39,3 +39,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Load test ###
+# Logs and quick-check output. The results of full runs, in loadtest/results/, are kept.
+loadtest/.out/

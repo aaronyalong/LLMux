@@ -1,0 +1,104 @@
+# The load test's own stack. Start it through ./run.sh, which sets the variables below
+# and runs the scenarios; it is not meant to be started by hand.
+#
+# The gateway here can only ever talk to the fake provider:
+# - the network is "internal": Docker gives it no route to the internet;
+# - the gateway's Claude address, key and provider list are written out below as plain
+#   values, so nothing in a shell or a .env file can change them;
+# - no port is published, so nothing outside this network can call the gateway either.
+name: llmux-loadtest
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: llmux
+      POSTGRES_USER: llmux
+      POSTGRES_PASSWORD: ${LOADTEST_DB_PASSWORD:?start the load test with ./run.sh}
+    networks: [bench]
+    cpus: 2
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U llmux -d llmux"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8
+    networks: [bench]
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  fake-provider:
+    # A JDK image, because the fake provider is run from its source file.
+    image: eclipse-temurin:21-jdk
+    command: ["java", "/fake/FakeProvider.java", "9000"]
+    volumes:
+      - ./FakeProvider.java:/fake/FakeProvider.java:ro
+    networks: [bench]
+    # More than the gateway gets, so that the fake provider is not what limits a run.
+    cpus: 4
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9000/_fake/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  gateway:
+    # The gateway as the Dockerfile in the repository root builds it.
+    build: ..
+    image: llmux:loadtest
+    environment:
+      LLMUX_DB_URL: jdbc:postgresql://postgres:5432/llmux
+      LLMUX_DB_USER: llmux
+      LLMUX_DB_PASSWORD: ${LOADTEST_DB_PASSWORD:?start the load test with ./run.sh}
+      LLMUX_REDIS_HOST: redis
+      LLMUX_REDIS_PORT: "6379"
+      LLMUX_ADMIN_TOKEN: ${LOADTEST_ADMIN_TOKEN:?start the load test with ./run.sh}
+      # Plain values on purpose: not a real key, only the fake provider, no fallback.
+      ANTHROPIC_API_KEY: loadtest-not-a-real-key
+      LLMUX_CLAUDE_BASE_URL: http://fake-provider:9000
+      LLMUX_PROVIDERS: claude
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      fake-provider:
+        condition: service_healthy
+    networks: [bench]
+    # The numbers in the README are for a gateway with this much: 2 CPUs and 1 GB.
+    cpus: 2
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  k6:
+    # The load generator. It has a profile so that "up" does not start it; run.sh starts
+    # one container per scenario with "docker compose run".
+    profiles: ["k6"]
+    image: grafana/k6:2.4.0
+    environment:
+      # k6 would otherwise report anonymous usage figures to its maker. It could not from
+      # this network anyway.
+      K6_NO_USAGE_REPORT: "true"
+      ADMIN_TOKEN: ${LOADTEST_ADMIN_TOKEN:?start the load test with ./run.sh}
+    volumes:
+      - ./k6:/scripts:ro
+      - ${LOADTEST_OUT:?start the load test with ./run.sh}:/results
+    # As the user who started the run, so that the result files belong to that user.
+    user: "${LOADTEST_UID:?start the load test with ./run.sh}:${LOADTEST_GID:?start the load test with ./run.sh}"
+    networks: [bench]
+    cpus: 4
+
+networks:
+  bench:
+    internal: true
