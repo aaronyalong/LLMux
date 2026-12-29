@@ -148,3 +148,40 @@ in milliseconds. This completes Phase 3.
   without opening a port. `@MockitoBean` there replaces one bean and leaves the rest real.
 - A `@WebMvcTest` only creates the controller, so every bean the controller needs has to be
   supplied as a mock: adding `UsageRecorder` to the controller meant adding one to the test.
+
+## Phase 4: API-key authentication with Spring Security (started 2026-12-28)
+
+### Step 1: /v1/chat requires a valid key
+
+**Done:** Spring Security added. `SecurityConfig` defines the one filter chain;
+`ApiKeyAuthenticationFilter` reads `Authorization: Bearer <key>` and looks the key up by its
+hash; `ChatController` receives the key through `@AuthenticationPrincipal` and passes its
+project to the usage recorder. 401 and 403 answers are problem JSON like every other error.
+
+**Decisions**
+- The key travels as `Authorization: Bearer <key>`, the standard header for this.
+- The filter only identifies the caller and never rejects. Rejecting is left to the rules, so
+  there is one place that decides and one place that writes the 401.
+- Closed by default: `/ping` is open, `/v1/**` needs a project key, everything else is denied.
+- 401 means the caller is unknown (no key, unknown key, revoked key), always with the same
+  message so keys cannot be probed. 403 means the caller is known and not allowed.
+- Stateless: no session and no CSRF protection, because there are no cookies.
+- The principal is the `ApiKey` entity with its project loaded (the `@EntityGraph` from
+  Phase 3). The key the caller sent is not kept after the lookup.
+- No `spring-security-test` dependency. Tests send real headers through the real filters.
+- Spring Boot's default user with a generated password is switched off; nothing would use it.
+
+**Learned**
+- Spring Security is a chain of servlet filters that runs before the DispatcherServlet. A
+  `SecurityFilterChain` bean defines it, and defining one replaces Boot's default login form.
+- Authentication (who is calling) and authorization (what they may do) are separate filters.
+  The result of the first is an `Authentication` in the `SecurityContext`, kept per request.
+- Errors in the filter chain never reach `@RestControllerAdvice` on their own. The entry point
+  (401) and the access-denied handler (403) pass them to MVC's `HandlerExceptionResolver`.
+- A filter must not be a `@Component` if it belongs to the security chain: Boot would also
+  register it with the web server and run it twice.
+- A failed request is re-dispatched to `/error`, and the rules apply to that dispatch too.
+  Without `dispatcherTypeMatchers(ERROR).permitAll()` a 500 came out as a 401. MockMvc has no
+  such dispatch, so that needed a test over real HTTP (`webEnvironment = RANDOM_PORT`).
+- In Boot 4 a `@WebMvcTest` slice does not include Spring Security's setup. `@EnableWebSecurity`
+  on the config class plus `@Import(SecurityConfig.class)` in the test brings it in.

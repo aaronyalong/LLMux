@@ -4,34 +4,48 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.mock;
 
 import java.time.Duration;
+import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
+import com.aaronyalong.llmux.apikey.ApiKey;
+import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.project.Project;
+import com.aaronyalong.llmux.security.SecurityConfig;
 import com.aaronyalong.llmux.usage.UsageRecorder;
 
 /**
- * Web-layer tests. The real ClaudeClient and UsageRecorder are replaced by Mockito mocks,
- * so these check only what the controller and the exception handler do. No database is
- * started here.
+ * Web-layer tests. ClaudeClient, UsageRecorder and ApiKeyService are replaced by Mockito
+ * mocks, so these check only what the security rules, the controller and the exception
+ * handler do. No database is started here: the mocked ApiKeyService knows one key.
  */
 @WebMvcTest(ChatController.class)
+@Import(SecurityConfig.class)
 class ChatControllerTests {
+
+	private static final String KEY = "llmux_a-key-for-these-tests";
+
+	private final Project alfred = new Project("alfred");
 
 	@Autowired
 	private MockMvcTester mvc;
@@ -42,8 +56,74 @@ class ChatControllerTests {
 	@MockitoBean
 	private UsageRecorder usage;
 
+	@MockitoBean
+	private ApiKeyService apiKeys;
+
+	@BeforeEach
+	void knowOneKey() {
+		ApiKey apiKey = mock(ApiKey.class);
+		given(apiKey.getProject()).willReturn(alfred);
+		given(apiKeys.findActive(KEY)).willReturn(Optional.of(apiKey));
+	}
+
+	/** A request with the valid key. */
 	private MvcTestResult postChat(String json) {
-		return mvc.post().uri("/v1/chat").contentType(MediaType.APPLICATION_JSON).content(json).exchange();
+		return postChat(json, "Bearer " + KEY);
+	}
+
+	private MvcTestResult postChat(String json, String authorization) {
+		var request = mvc.post().uri("/v1/chat").contentType(MediaType.APPLICATION_JSON).content(json);
+		if (authorization != null) {
+			request = request.header(HttpHeaders.AUTHORIZATION, authorization);
+		}
+		return request.exchange();
+	}
+
+	private void assertUnauthenticated(MvcTestResult result) {
+		assertThat(result).hasStatus(401)
+			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+			.hasHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("unauthenticated");
+		then(claude).shouldHaveNoInteractions();
+		then(usage).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void rejectsARequestWithoutAKey() {
+		assertUnauthenticated(postChat("""
+				{"message": "Hello"}
+				""", null));
+	}
+
+	@Test
+	void rejectsAKeyTheServiceDoesNotKnow() {
+		assertUnauthenticated(postChat("""
+				{"message": "Hello"}
+				""", "Bearer llmux_some-other-key"));
+	}
+
+	@Test
+	void rejectsAnotherAuthorizationScheme() {
+		assertUnauthenticated(postChat("""
+				{"message": "Hello"}
+				""", "Basic " + KEY));
+		then(apiKeys).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void checksTheKeyBeforeTheBody() {
+		// Malformed JSON would be a 400, but an anonymous caller never gets that far.
+		assertUnauthenticated(postChat("{not json", null));
+	}
+
+	@Test
+	void acceptsTheSchemeInAnyCase() {
+		given(claude.chat("Hello"))
+			.willReturn(new ChatResponse("Hi there", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+
+		assertThat(postChat("""
+				{"message": "Hello"}
+				""", "bearer " + KEY)).hasStatusOk();
 	}
 
 	@Test
@@ -61,9 +141,9 @@ class ChatControllerTests {
 				 "stopReason": "end_turn",
 				 "usage": {"inputTokens": 12, "outputTokens": 34}}
 				""");
-		// One usage record, with no project until Phase 4.
+		// One usage record, for the project the key belongs to.
 		then(usage).should()
-			.record(isNull(), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
+			.record(same(alfred), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
 	}
 
 	@Test

@@ -9,6 +9,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -19,8 +21,9 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 /**
  * Turns exceptions from any controller into RFC 9457 "problem" JSON responses.
  * The base class already does this for Spring's own errors (malformed JSON, wrong
- * method, unknown path); this class adds the provider errors and the field details
- * of validation failures.
+ * method, unknown path); this class adds the provider errors, the field details
+ * of validation failures, and the two security errors that SecurityProblemHandler
+ * passes in from the filter chain.
  */
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
@@ -39,6 +42,28 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		};
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, ex.getMessage());
 		problem.setProperty("code", "provider_" + ex.kind().name().toLowerCase(Locale.ROOT));
+		return problem;
+	}
+
+	/** 401: the gateway does not know who is calling. No key, or a key that is unknown or revoked. */
+	@ExceptionHandler(AuthenticationException.class)
+	ResponseEntity<ProblemDetail> handleUnauthenticated(AuthenticationException ex) {
+		// One message for every cause, so a caller cannot probe which keys exist or were revoked.
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+				"A valid API key is required. Send it as 'Authorization: Bearer <key>'.");
+		problem.setProperty("code", "unauthenticated");
+		// HTTP requires a 401 to say which kind of credentials the server accepts.
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+			.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+			.body(problem);
+	}
+
+	/** 403: the gateway knows who is calling, and that caller may not do this. */
+	@ExceptionHandler(AccessDeniedException.class)
+	ProblemDetail handleForbidden(AccessDeniedException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
+				"This API key is not allowed to use this endpoint.");
+		problem.setProperty("code", "forbidden");
 		return problem;
 	}
 

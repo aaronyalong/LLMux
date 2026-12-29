@@ -5,26 +5,33 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.project.Project;
+import com.aaronyalong.llmux.project.ProjectRepository;
 import com.aaronyalong.llmux.usage.UsageRecordRepository;
 
 /**
  * The whole application against a real PostgreSQL, with only the Claude client replaced
- * by a mock: a request goes through the controller and the recorder into the table.
- * Nothing rolls these rows back, so each test deletes them.
+ * by a mock: a request with a real issued key goes through the security filters, the
+ * controller and the recorder into the table. Nothing rolls these rows back, so each
+ * test empties the tables.
  */
 @SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @AutoConfigureMockMvc
@@ -37,16 +44,44 @@ class ChatUsageLogTests {
 	@Autowired
 	private UsageRecordRepository usageRecords;
 
+	@Autowired
+	private ProjectRepository projects;
+
+	@Autowired
+	private ApiKeyService apiKeys;
+
+	@Autowired
+	private JdbcClient jdbc;
+
 	@MockitoBean
 	private ClaudeClient claude;
 
-	@AfterEach
-	void deleteRows() {
-		usageRecords.deleteAllInBatch();
+	private Project alfred;
+
+	private String alfredKey;
+
+	@BeforeEach
+	void createAProjectWithAKey() {
+		alfred = projects.save(new Project("alfred"));
+		alfredKey = apiKeys.issue(alfred).key();
 	}
 
-	private MvcTestResult postChat(String json) {
-		return mvc.post().uri("/v1/chat").contentType(MediaType.APPLICATION_JSON).content(json).exchange();
+	@AfterEach
+	void emptyTheTables() {
+		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
+	}
+
+	private MvcTestResult postChat(String key, String json) {
+		return mvc.post()
+			.uri("/v1/chat")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + key)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json)
+			.exchange();
+	}
+
+	private Long projectIdOfTheOnlyRow() {
+		return jdbc.sql("SELECT project_id FROM usage_log").query(Long.class).single();
 	}
 
 	@Test
@@ -56,12 +91,11 @@ class ChatUsageLogTests {
 			return new ChatResponse("Hi there", "claude-opus-5-5", "end_turn", new ChatResponse.Usage(12, 34));
 		});
 
-		assertThat(postChat("""
+		assertThat(postChat(alfredKey, """
 				{"message": "Hello"}
 				""")).hasStatusOk();
 
 		assertThat(usageRecords.findAll()).singleElement().satisfies(row -> {
-			assertThat(row.getProject()).isNull();
 			assertThat(row.getProvider()).isEqualTo("claude");
 			// The model from the response, not the configured claude-opus-5-6.
 			assertThat(row.getModel()).isEqualTo("claude-opus-5-5");
@@ -69,6 +103,21 @@ class ChatUsageLogTests {
 			assertThat(row.getOutputTokens()).isEqualTo(34);
 			assertThat(row.getDurationMs()).isBetween(60L, 10_000L);
 		});
+		assertThat(projectIdOfTheOnlyRow()).isEqualTo(alfred.getId());
+	}
+
+	@Test
+	void aCallIsLoggedForTheProjectOfItsKey() {
+		Project logbook = projects.save(new Project("logbook"));
+		String logbookKey = apiKeys.issue(logbook).key();
+		given(claude.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+
+		postChat(logbookKey, """
+				{"message": "Hello"}
+				""");
+
+		assertThat(projectIdOfTheOnlyRow()).isEqualTo(logbook.getId()).isNotEqualTo(alfred.getId());
 	}
 
 	@Test
@@ -76,10 +125,10 @@ class ChatUsageLogTests {
 		given(claude.chat(anyString()))
 			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
 
-		postChat("""
+		postChat(alfredKey, """
 				{"message": "One"}
 				""");
-		postChat("""
+		postChat(alfredKey, """
 				{"message": "Two"}
 				""");
 
@@ -90,7 +139,7 @@ class ChatUsageLogTests {
 	void aFailedProviderCallWritesNoRow() {
 		given(claude.chat(anyString())).willThrow(new ProviderException(Kind.RATE_LIMITED, "slow down"));
 
-		assertThat(postChat("""
+		assertThat(postChat(alfredKey, """
 				{"message": "Hello"}
 				""")).hasStatus(429);
 
@@ -99,9 +148,18 @@ class ChatUsageLogTests {
 
 	@Test
 	void anInvalidRequestWritesNoRow() {
-		assertThat(postChat("""
+		assertThat(postChat(alfredKey, """
 				{"message": " "}
 				""")).hasStatus(400);
+
+		assertThat(usageRecords.count()).isZero();
+	}
+
+	@Test
+	void anUnauthenticatedCallWritesNoRow() {
+		assertThat(postChat("llmux_not-a-key-that-was-ever-issued", """
+				{"message": "Hello"}
+				""")).hasStatus(401);
 
 		assertThat(usageRecords.count()).isZero();
 	}
