@@ -30,9 +30,4 @@ public record RateLimitProperties(@DefaultValue("10") @Positive int burst,
 
 	}
 
-	/** Milliseconds to refill one token, for example 2000 at 30 requests per minute. */
-	double refillMillisPerToken() {
-		return 60_000.0 / requestsPerMinute;
-	}
-
 }

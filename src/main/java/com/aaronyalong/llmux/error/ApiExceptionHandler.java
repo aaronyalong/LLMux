@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.aaronyalong.llmux.budget.BudgetExceededException;
 import com.aaronyalong.llmux.ratelimit.RateLimitedException;
 import com.aaronyalong.llmux.ratelimit.RateLimiterUnavailableException;
 
@@ -58,6 +59,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
 			.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
 			.body(problem);
+	}
+
+	/**
+	 * 402, not 429: many clients retry a 429 automatically, and retrying cannot help
+	 * before the month ends or the budget is raised.
+	 */
+	@ExceptionHandler(BudgetExceededException.class)
+	ProblemDetail handleBudgetExceeded(BudgetExceededException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, ex.getMessage());
+		problem.setProperty("code", "budget_exceeded");
+		problem.setProperty("budgetUsd", ex.budgetUsd());
+		problem.setProperty("spentUsd", ex.spentUsd());
+		return problem;
 	}
 
 	@ExceptionHandler(RateLimiterUnavailableException.class)

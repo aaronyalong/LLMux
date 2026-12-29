@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -19,10 +20,13 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
+import com.aaronyalong.llmux.budget.BudgetService;
 import com.aaronyalong.llmux.error.ConflictException;
 import com.aaronyalong.llmux.error.NotFoundException;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.ratelimit.RateLimiter;
+import com.aaronyalong.llmux.ratelimit.RateLimiter.Limits;
 
 /**
  * Manages projects and their API keys. There is no security code in this class: the
@@ -39,9 +43,16 @@ class AdminController {
 
 	private final ApiKeyService apiKeys;
 
-	AdminController(ProjectRepository projects, ApiKeyService apiKeys) {
+	private final BudgetService budgets;
+
+	private final RateLimiter rateLimiter;
+
+	AdminController(ProjectRepository projects, ApiKeyService apiKeys, BudgetService budgets,
+			RateLimiter rateLimiter) {
 		this.projects = projects;
 		this.apiKeys = apiKeys;
+		this.budgets = budgets;
+		this.rateLimiter = rateLimiter;
 	}
 
 	@PostMapping("/projects")
@@ -87,6 +98,34 @@ class AdminController {
 			throw new NotFoundException("No API key with id " + keyId + ".");
 		}
 		log.info("Revoked API key id={}", keyId);
+	}
+
+	/** The project's budget and rate limit, and what it has spent this month. */
+	@GetMapping("/projects/{projectId}/limits")
+	ProjectLimitsResponse getLimits(@PathVariable long projectId) {
+		return limitsOf(findProject(projectId));
+	}
+
+	/** Replaces the project's budget and rate limit. A null field goes back to the default. */
+	@PutMapping("/projects/{projectId}/limits")
+	ProjectLimitsResponse setLimits(@PathVariable long projectId, @Valid @RequestBody ProjectLimitsRequest request) {
+		Project project = findProject(projectId);
+		project.setLimits(request.monthlyBudgetUsd(), request.rateLimitBurst(), request.rateLimitRequestsPerMinute());
+		// Outside a transaction a changed entity is not written by itself; save does it.
+		project = projects.save(project);
+		log.info("Set limits of project id={}: monthly_budget_usd={} rate_limit_burst={} rate_limit_requests_per_minute={}",
+				projectId, request.monthlyBudgetUsd(), request.rateLimitBurst(), request.rateLimitRequestsPerMinute());
+		return limitsOf(project);
+	}
+
+	private ProjectLimitsResponse limitsOf(Project project) {
+		Limits limits = rateLimiter.limitsFor(project);
+		return new ProjectLimitsResponse(
+				new ProjectLimitsResponse.Values(project.getMonthlyBudgetUsd(), project.getRateLimitBurst(),
+						project.getRateLimitRequestsPerMinute()),
+				new ProjectLimitsResponse.Values(budgets.budgetFor(project), limits.burst(),
+						limits.requestsPerMinute()),
+				budgets.spentThisMonth(project.getId()));
 	}
 
 	private Project findProject(long projectId) {

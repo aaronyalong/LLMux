@@ -1,5 +1,6 @@
 package com.aaronyalong.llmux.usage;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
@@ -54,6 +55,10 @@ public class UsageRecord {
 	@Column(name = "duration_ms", nullable = false, updatable = false)
 	private long durationMs;
 
+	/** In US dollars, from the price table at the time of the call. */
+	@Column(name = "cost_usd", nullable = false, updatable = false, precision = 16, scale = 8)
+	private BigDecimal costUsd;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -63,13 +68,14 @@ public class UsageRecord {
 
 	/** The project is taken from the key, so the two columns cannot disagree. */
 	UsageRecord(ApiKey apiKey, String provider, String model, long inputTokens, long outputTokens,
-			long durationMs) {
+			BigDecimal costUsd, long durationMs) {
 		this.apiKey = apiKey;
 		this.project = apiKey.getProject();
 		this.provider = provider;
 		this.model = model;
 		this.inputTokens = inputTokens;
 		this.outputTokens = outputTokens;
+		this.costUsd = costUsd;
 		this.durationMs = durationMs;
 		this.createdAt = Instant.now();
 	}
@@ -100,6 +106,10 @@ public class UsageRecord {
 
 	public long getOutputTokens() {
 		return outputTokens;
+	}
+
+	public BigDecimal getCostUsd() {
+		return costUsd;
 	}
 
 	public long getDurationMs() {

@@ -3,6 +3,8 @@ package com.aaronyalong.llmux.usage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.math.BigDecimal;
+
 import javax.sql.DataSource;
 
 import org.flywaydb.core.Flyway;
@@ -91,6 +93,36 @@ class UsageLogMigrationTests {
 		assertThat(usageRows()).isZero();
 		assertThat(nullable("project_id")).isEqualTo("NO");
 		assertThat(nullable("api_key_id")).isEqualTo("NO");
+	}
+
+	@Test
+	void pricesTheRowsThatWereWrittenBeforeCostsWereStored() {
+		flywayUpTo("4").migrate();
+		Long keyId = jdbc.sql("""
+				INSERT INTO migration_test.api_keys (project_id, key_hash, key_prefix, created_at)
+				VALUES (?, 'a-hash', 'llmux_prefix', now()) RETURNING id
+				""").param(projectId).query(Long.class).single();
+		for (String model : new String[] { "claude-opus-5-6", "claude-opus-4-8", "some-other-model" }) {
+			jdbc.sql("""
+					INSERT INTO migration_test.usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, duration_ms, created_at)
+					VALUES (?, ?, 'claude', ?, 1000, 300, 3, now())
+					""").params(projectId, keyId, model).update();
+		}
+
+		flywayUpTo("latest").migrate();
+
+		// 1000 x $4 + 300 x $20 per million for Opus 5.6; 1000 x $5 + 300 x $25 for the others.
+		assertThat(costOf("claude-opus-5-6")).isEqualByComparingTo("0.01");
+		assertThat(costOf("claude-opus-4-8")).isEqualByComparingTo("0.0125");
+		assertThat(costOf("some-other-model")).isEqualByComparingTo("0.0125");
+		assertThat(nullable("cost_usd")).isEqualTo("NO");
+	}
+
+	private BigDecimal costOf(String model) {
+		return jdbc.sql("SELECT cost_usd FROM migration_test.usage_log WHERE model = ?")
+			.param(model)
+			.query(BigDecimal.class)
+			.single();
 	}
 
 	@Test

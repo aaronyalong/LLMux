@@ -26,8 +26,10 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
+import com.aaronyalong.llmux.budget.BudgetService;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.ratelimit.RateLimiter;
 import com.aaronyalong.llmux.security.SecurityConfig;
 
 /**
@@ -48,6 +50,12 @@ class AdminDisabledTests {
 	@MockitoBean
 	private ApiKeyService apiKeys;
 
+	@MockitoBean
+	private BudgetService budgets;
+
+	@MockitoBean
+	private RateLimiter rateLimiter;
+
 	private MvcTestResult call(HttpMethod method, String uri, String authorization) {
 		var request = mvc.method(method).uri(uri).contentType(MediaType.APPLICATION_JSON).content("""
 				{"name": "alfred"}
@@ -67,10 +75,13 @@ class AdminDisabledTests {
 		assertThat(call(HttpMethod.POST, "/admin/projects/1/keys", authorization)).hasStatus(401);
 		assertThat(call(HttpMethod.GET, "/admin/projects/1/keys", authorization)).hasStatus(401);
 		assertThat(call(HttpMethod.DELETE, "/admin/keys/1", authorization)).hasStatus(401);
+		assertThat(call(HttpMethod.GET, "/admin/projects/1/limits", authorization)).hasStatus(401);
+		assertThat(call(HttpMethod.PUT, "/admin/projects/1/limits", authorization)).hasStatus(401);
 
 		then(projects).shouldHaveNoInteractions();
 		then(apiKeys).should(never()).issue(any());
 		then(apiKeys).should(never()).revoke(anyLong());
+		then(budgets).shouldHaveNoInteractions();
 	}
 
 	@Test

@@ -111,6 +111,8 @@ class ChatUsageLogTests {
 			assertThat(row.getModel()).isEqualTo("claude-opus-5-5");
 			assertThat(row.getInputTokens()).isEqualTo(12);
 			assertThat(row.getOutputTokens()).isEqualTo(34);
+			// claude-opus-5-5: 12 x $4 + 34 x $20 per million tokens.
+			assertThat(row.getCostUsd()).isEqualByComparingTo("0.000728");
 			assertThat(row.getDurationMs()).isBetween(60L, 10_000L);
 		});
 		assertThat(projectIdOfTheOnlyRow()).isEqualTo(alfred.getId());

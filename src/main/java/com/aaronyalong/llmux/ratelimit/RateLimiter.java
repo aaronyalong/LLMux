@@ -10,6 +10,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.ratelimit.RateLimitProperties.OnRedisFailure;
 
 /**
@@ -39,15 +40,32 @@ public class RateLimiter {
 		this.props = props;
 	}
 
+	/** The project's own limits where it has them, the defaults otherwise. */
+	public Limits limitsFor(Project project) {
+		return new Limits((project.getRateLimitBurst() != null) ? project.getRateLimitBurst() : props.burst(),
+				(project.getRateLimitRequestsPerMinute() != null) ? project.getRateLimitRequestsPerMinute()
+						: props.requestsPerMinute());
+	}
+
 	/**
 	 * Takes one token from the project's bucket if there is one.
 	 * @throws RateLimiterUnavailableException when Redis cannot be reached and the policy is DENY
 	 */
-	public Decision tryAcquire(long projectId) {
+	public Decision tryAcquire(Project project) {
+		return tryAcquire(project.getId(), limitsFor(project));
+	}
+
+	/** With the default limits. */
+	Decision tryAcquire(long projectId) {
+		return tryAcquire(projectId, new Limits(props.burst(), props.requestsPerMinute()));
+	}
+
+	private Decision tryAcquire(long projectId, Limits limits) {
 		List<?> result;
 		try {
-			result = redis.execute(TOKEN_BUCKET, List.of(bucketKey(projectId)), String.valueOf(props.burst()),
-					String.valueOf(props.refillMillisPerToken()));
+			// The limits travel with every call, so a changed limit applies to the next request.
+			result = redis.execute(TOKEN_BUCKET, List.of(bucketKey(projectId)), String.valueOf(limits.burst()),
+					String.valueOf(60_000.0 / limits.requestsPerMinute()));
 		}
 		catch (RuntimeException ex) {
 			return onRedisFailure(ex);
@@ -73,6 +91,13 @@ public class RateLimiter {
 			return new Decision(true, Duration.ZERO);
 		}
 		throw new RateLimiterUnavailableException(ex);
+	}
+
+	/**
+	 * @param burst how many requests at once
+	 * @param requestsPerMinute the steady refill rate
+	 */
+	public record Limits(int burst, int requestsPerMinute) {
 	}
 
 	/**

@@ -29,7 +29,7 @@ class RateLimitInterceptor implements HandlerInterceptor {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 		// The limit is per project, not per key: a second key must not double the allowance.
 		if (authentication instanceof ApiKeyAuthentication project) {
-			Decision decision = rateLimiter.tryAcquire(project.getPrincipal().getProject().getId());
+			Decision decision = rateLimiter.tryAcquire(project.getPrincipal().getProject());
 			if (!decision.allowed()) {
 				throw new RateLimitedException(decision.retryAfter());
 			}

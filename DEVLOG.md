@@ -278,3 +278,48 @@ before the controller. Over the limit is a 429 with `Retry-After` and code `rate
 - `@ServiceConnection(name = "redis")` on a `GenericContainer` wires a Testcontainers Redis.
 - `@WebMvcTest` slices do not load `RateLimitConfig`, so they run without the limit; the
   limit is tested against the whole application.
+
+### Step 2: monthly budgets in dollars, and per-project limits
+
+**Done:** A price table in `application.properties`; the cost of each call stored on its usage
+row (`V5`); a budget check before every chat call; nullable per-project settings on `projects`
+(`V6`) for the budget and the two rate-limit values; `GET` and `PUT
+/admin/projects/{id}/limits`; and a README with a "Known limitations" section. This completes
+Phase 5.
+
+**Decisions**
+- Budgets are in US dollars, because input and output tokens and different models do not cost
+  the same. Prices are per model, in dollars per million tokens, read from Anthropic's pricing
+  page on 2026-12-28: Opus 5.6 and 5.5 at 4 and 20, Opus 5 and 4.8 at 5 and 25. The table holds
+  the configured model and the models a refused request can fall back to.
+- A model with no configured price is charged at the highest price in the table, with a
+  warning, never at zero.
+- Cost is stored on each usage row when it is written, as `numeric(16,8)`, so a later price
+  change does not alter past spending. `V5` priced the rows that already existed at the same
+  list prices.
+- What a project has spent is the sum of its usage rows for the calendar month (UTC), read
+  from PostgreSQL on every chat request. No running total is kept in Redis.
+- Over budget is a 402 with code `budget_exceeded`, not a 429, so clients do not retry it.
+- The rate limit is checked before the budget: the cheap Redis check first.
+- Per-project settings are set with a `PUT` that replaces all three; a null or missing field
+  means "use the default". A budget of 0 blocks every chat call.
+
+**Known limitations (also in the README)**
+- Usage can be under-counted. `UsageRecorder` never throws: when the usage row cannot be
+  saved, the caller still gets the reply and the numbers go to the error log only. That call is
+  missing from the budget. There is no retry queue; this was decided on 2026-12-28. The gap is
+  limited to calls in flight when the database fails, because a new request needs the database
+  to check its key.
+- The budget is a soft cap: it is checked before the call, so a project can overshoot by the
+  cost of its calls in flight.
+- Costs are estimates from list prices. Only the attempt that produced the reply is counted,
+  so an earlier attempt before a fallback is not. The provider's invoice is the truth.
+
+**Learned**
+- Money is `BigDecimal` in Java and `numeric` in PostgreSQL. `compareTo` compares values;
+  `equals` also compares the number of decimal places, so 5.0 and 5.00 are not `equals`.
+- `@ConfigurationProperties` binds a `Map`: `llmux.pricing.models.<key>.<field>=<value>`.
+- `@Query` with JPQL is for queries a method name cannot express; `coalesce(sum(...), 0)`
+  avoids a null for "no rows".
+- An entity changed outside a transaction is not written by itself; `save` merges it.
+- Interceptors run in the order given by `.order(...)`.

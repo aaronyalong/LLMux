@@ -26,6 +26,8 @@ import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
+import com.aaronyalong.llmux.pricing.PriceTable;
+import com.aaronyalong.llmux.pricing.PricingConfig;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
 
@@ -34,7 +36,7 @@ import com.aaronyalong.llmux.project.ProjectRepository;
  * a transaction that is rolled back; the recorder has no transaction of its own to hide.
  */
 @DataJpaTest
-@Import({ TestcontainersConfiguration.class, UsageRecorder.class, ApiKeyService.class })
+@Import({ TestcontainersConfiguration.class, UsageRecorder.class, ApiKeyService.class, PricingConfig.class })
 class UsageRecorderTests {
 
 	@Autowired
@@ -54,6 +56,9 @@ class UsageRecorderTests {
 
 	@Autowired
 	private JdbcClient jdbc;
+
+	@Autowired
+	private PriceTable prices;
 
 	private Project alfred;
 
@@ -80,6 +85,8 @@ class UsageRecorderTests {
 			assertThat(row.getModel()).isEqualTo("claude-opus-5-6");
 			assertThat(row.getInputTokens()).isEqualTo(12);
 			assertThat(row.getOutputTokens()).isEqualTo(34);
+			// 12 x $4 + 34 x $20 per million tokens, from application.properties.
+			assertThat(row.getCostUsd()).isEqualByComparingTo("0.000728");
 			assertThat(row.getDurationMs()).isEqualTo(1234);
 			assertThat(row.getCreatedAt()).isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES));
 		});
@@ -101,8 +108,8 @@ class UsageRecorderTests {
 		entityManager.flush();
 
 		assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> jdbc.sql("""
-				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, duration_ms, created_at)
-				VALUES (NULL, ?, 'claude', 'm', 1, 2, 3, now())
+				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, cost_usd, duration_ms, created_at)
+				VALUES (NULL, ?, 'claude', 'm', 1, 2, 0, 3, now())
 				""").param(alfredKey.getId()).update()).withMessageContaining("project_id");
 	}
 
@@ -111,8 +118,8 @@ class UsageRecorderTests {
 		entityManager.flush();
 
 		assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> jdbc.sql("""
-				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, duration_ms, created_at)
-				VALUES (?, NULL, 'claude', 'm', 1, 2, 3, now())
+				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, cost_usd, duration_ms, created_at)
+				VALUES (?, NULL, 'claude', 'm', 1, 2, 0, 3, now())
 				""").param(alfred.getId()).update()).withMessageContaining("api_key_id");
 	}
 
@@ -121,8 +128,8 @@ class UsageRecorderTests {
 		entityManager.flush();
 
 		assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> jdbc.sql("""
-				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, duration_ms, created_at)
-				VALUES (?, -1, 'claude', 'm', 1, 2, 3, now())
+				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, cost_usd, duration_ms, created_at)
+				VALUES (?, -1, 'claude', 'm', 1, 2, 0, 3, now())
 				""").param(alfred.getId()).update()).withMessageContaining("usage_log_api_key_id_fkey");
 	}
 
@@ -131,7 +138,7 @@ class UsageRecorderTests {
 	void doesNotThrowWhenTheRowCannotBeSaved() {
 		UsageRecordRepository broken = mock(UsageRecordRepository.class);
 		given(broken.save(any())).willThrow(new DataAccessResourceFailureException("database is down"));
-		UsageRecorder recorderWithBrokenDatabase = new UsageRecorder(broken);
+		UsageRecorder recorderWithBrokenDatabase = new UsageRecorder(broken, prices);
 
 		assertThatCode(() -> recorderWithBrokenDatabase.record(alfredKey, "claude", "claude-opus-5-6", 12, 34,
 				Duration.ofMillis(5)))

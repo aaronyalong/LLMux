@@ -16,6 +16,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @EnableConfigurationProperties(RateLimitProperties.class)
 public class RateLimitConfig {
 
+	/** Interceptors with a lower order run first. */
+	public static final int INTERCEPTOR_ORDER = 1;
+
 	@Bean
 	RateLimiter rateLimiter(StringRedisTemplate redis, RateLimitProperties props) {
 		return new RateLimiter(redis, props);
@@ -27,7 +30,9 @@ public class RateLimitConfig {
 		return new WebMvcConfigurer() {
 			@Override
 			public void addInterceptors(InterceptorRegistry registry) {
-				registry.addInterceptor(new RateLimitInterceptor(rateLimiter)).addPathPatterns("/v1/**");
+				registry.addInterceptor(new RateLimitInterceptor(rateLimiter))
+					.addPathPatterns("/v1/**")
+					.order(INTERCEPTOR_ORDER);
 			}
 		};
 	}
