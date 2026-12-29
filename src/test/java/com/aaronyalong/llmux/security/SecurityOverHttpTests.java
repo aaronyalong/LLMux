@@ -26,7 +26,7 @@ import com.aaronyalong.llmux.apikey.ApiKeyService;
  * show what happens when a failure is re-dispatched to the /error page.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
-		properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
+		properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class SecurityOverHttpTests {
 

@@ -34,7 +34,7 @@ import com.aaronyalong.llmux.provider.ProviderChain;
  * The burst is 3 here and the refill is one request per minute, so nothing refills
  * while a test runs.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"LLMUX_ADMIN_TOKEN=" + RateLimitTests.ADMIN_TOKEN, "llmux.rate-limit.burst=3",
 		"llmux.rate-limit.requests-per-minute=1" })
 @AutoConfigureMockMvc

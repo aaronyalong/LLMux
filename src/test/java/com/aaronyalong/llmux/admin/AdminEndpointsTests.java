@@ -35,7 +35,7 @@ import com.jayway.jsonpath.JsonPath;
  * admin token set the way it is in production: through the LLMUX_ADMIN_TOKEN variable.
  * Only the provider chain is a mock.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"LLMUX_ADMIN_TOKEN=" + AdminEndpointsTests.ADMIN_TOKEN })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })

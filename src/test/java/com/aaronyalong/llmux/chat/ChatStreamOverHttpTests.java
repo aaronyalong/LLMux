@@ -56,7 +56,7 @@ import com.aaronyalong.llmux.usage.UsageRecordRepository;
  * happens when the caller hangs up in the middle.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
-		properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.retry-delays=0ms,0ms" })
+		properties = { "llmux.claude.api-key=key-from-test", "llmux.retry-delays=0ms,0ms" })
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 @ExtendWith(OutputCaptureExtension.class)
 @Timeout(value = 60, unit = TimeUnit.SECONDS)

@@ -44,7 +44,7 @@ import com.aaronyalong.llmux.usage.UsageRecordRepository;
  * the two providers are fake HTTP servers on this machine and the waits between retries
  * are zero. The rate limit is set to two requests, to show that one stream uses one.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.retry-delays=0ms,0ms",
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.retry-delays=0ms,0ms",
 		"llmux.rate-limit.burst=2", "llmux.rate-limit.requests-per-minute=1" })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })

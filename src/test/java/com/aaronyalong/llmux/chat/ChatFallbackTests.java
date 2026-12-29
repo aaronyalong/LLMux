@@ -38,7 +38,7 @@ import com.aaronyalong.llmux.usage.UsageRecordRepository;
  * this machine, so no test here reaches the real Claude API or a real Ollama. The waits
  * between retries are set to zero; the retries themselves still happen.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.retry-delays=0ms,0ms" })
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.retry-delays=0ms,0ms" })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 @ExtendWith(OutputCaptureExtension.class)

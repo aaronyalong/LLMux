@@ -34,7 +34,7 @@ import com.aaronyalong.llmux.provider.ProviderChain;
  * listens. That the context starts at all shows that the application does not need
  * Redis to start.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"spring.data.redis.host=127.0.0.1", "spring.data.redis.port=1",
 		"llmux.rate-limit.on-redis-failure=allow" })
 @AutoConfigureMockMvc

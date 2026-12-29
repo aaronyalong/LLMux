@@ -35,7 +35,7 @@ import com.aaronyalong.llmux.usage.UsageRecordRepository;
  * controller and the recorder into the table. Nothing rolls these rows back, so each
  * test empties the tables.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class ChatUsageLogTests {

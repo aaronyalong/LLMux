@@ -21,7 +21,7 @@ import com.aaronyalong.llmux.provider.ProviderChainProperties;
  * never used here, and the base URL points at a closed local port so that nothing in this
  * context could reach the real API.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class LlmuxApplicationTests {
 

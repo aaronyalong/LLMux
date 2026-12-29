@@ -34,7 +34,7 @@ import com.aaronyalong.llmux.provider.ProviderChain;
  * issued and revoked through the real service and looked up by their hash. Only the
  * provider chain is a mock.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
 class ApiKeyAuthenticationTests {

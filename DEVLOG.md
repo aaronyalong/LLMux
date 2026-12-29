@@ -594,3 +594,35 @@ throwaway secrets)
   wider than a build needs.
 - `docker compose up --wait` returns only when every service is healthy, and fails when
   one is not, which makes it usable as a test step.
+
+### Step 2b: the tests no longer read my `.env` or my shell's Claude key
+
+**Decisions** (2026-12-28)
+- The `.env` import in `application.properties` moved into a second document of the file
+  that is active only while the profile `test` is not. The test configuration
+  (`src/test/resources/config/application.properties`) turns that profile on.
+- The test configuration sets `llmux.claude.api-key` to empty, which replaces the main
+  file's `${ANTHROPIC_API_KEY:}`. The tests that need a key now set the property itself
+  (`llmux.claude.api-key=key-from-test`), no longer the variable.
+- `OutsideConfigurationTests` guards both, and also checks the two lines of the main file
+  that no test starts the application with any more.
+- Not closed: an exported variable that Spring maps onto a property by its name, such as
+  `LLMUX_ADMIN_TOKEN` or `SERVER_PORT`. I first added `llmux.admin.token=` to the test
+  configuration for that; a check with the variable exported showed it had no effect, so
+  it is gone again. Nothing of that kind is exported on my machine today.
+- The README has the CI status badge for `main`.
+
+**Learned**
+- A properties file can hold several documents separated by `#---`, and a document can be
+  switched on or off by profile with `spring.config.activate.on-profile`.
+- Spring Boot does not take `#---` for a separator when a comment line comes directly
+  before or after it; blank lines in between do not help. My first version had a comment
+  after it, which made the whole main file one document that tests did not load. Three
+  new tests passed anyway. Printing the names of the loaded configuration sources is what
+  showed it, and there is now a test for it.
+- The order of who wins: properties on the test class, then environment variables, then
+  properties files (a file in `config/` before the one next to it).
+- "Relaxed binding" works on the names of real environment variables only:
+  `LLMUX_ADMIN_TOKEN` in the environment sets `llmux.admin.token`, and no file can
+  override it. `ANTHROPIC_API_KEY` maps to no property by name; it only gets in where a
+  file says `${ANTHROPIC_API_KEY:}`, and that line a file can replace.

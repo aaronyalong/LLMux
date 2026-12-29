@@ -1,5 +1,7 @@
 # LLMux
 
+[![CI](https://github.com/aaronyalong/LLMux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aaronyalong/LLMux/actions/workflows/ci.yml)
+
 A small LLM gateway built with Spring Boot. It sits between my own projects and LLM
 providers, so that each project calls one place with its own API key and the gateway
 takes care of the rest.
@@ -38,7 +40,8 @@ pull the configured model (`ollama pull qwen3.5:9b`). To run without it, set
 `llmux.providers=claude`.
 
 `./mvnw test` runs the tests. They start their own PostgreSQL and Redis in Docker and
-never call the real Claude API or a real Ollama.
+never call the real Claude API or a real Ollama. They do not read `.env`, and they do
+not use an `ANTHROPIC_API_KEY` from your shell.
 
 Every push and pull request also runs them on GitHub Actions, on Java 21, and builds
 the Docker image and starts it once (`.github/workflows/ci.yml`). The workflow uses no

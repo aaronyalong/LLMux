@@ -38,7 +38,7 @@ import com.aaronyalong.llmux.provider.ProviderChain;
  * the configured claude-opus-5-6 prices ($4 and $20 per million) is exactly one cent.
  * So one call uses up the default budget.
  */
-@SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
+@SpringBootTest(properties = { "llmux.claude.api-key=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"llmux.budget.default-monthly-usd=0.01" })
 @AutoConfigureMockMvc
 @Import({ TestcontainersConfiguration.class, RedisTestcontainersConfiguration.class })
