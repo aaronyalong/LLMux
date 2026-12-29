@@ -1,0 +1,83 @@
+# Runs on GitHub's machines for every push to main and every pull request. Each job gets
+# a fresh Ubuntu machine with Docker on it and nothing of mine: no .env, no Maven cache.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The token GitHub gives a workflow can do many things by default. Reading the code is
+# all these jobs need.
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the run of the older one pointless: stop it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The jobs only read the code. Do not leave a token for pushing in the checkout.
+          persist-credentials: false
+
+      # Java 21 is the version pom.xml builds for. "cache: maven" keeps the downloaded
+      # dependencies between runs, for as long as pom.xml does not change.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      # No database or Redis is set up here. The tests start their own in Docker
+      # (Testcontainers), the same way as on my machine. They need no secrets: every
+      # test brings a fake key, and none can reach a real provider.
+      # -B: no progress bars and no questions, for a log that reads well.
+      - name: Run the tests
+        run: ./mvnw -B verify
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Throwaway values for a stack that lives for a minute on this machine. They are not
+    # secrets, and the real ones are never needed here. With no Claude key the gateway
+    # still starts, and with no admin token its admin endpoints stay disabled.
+    env:
+      LLMUX_DB_PASSWORD: ci-only-not-a-secret
+      ANTHROPIC_API_KEY: ""
+      LLMUX_ADMIN_TOKEN: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Builds the Dockerfile, starts PostgreSQL, Redis and the gateway, and waits until
+      # all three pass their health checks. It fails if one of them does not.
+      - name: Build the image and start the stack
+        run: docker compose --profile app up -d --build --wait --wait-timeout 180
+
+      - name: Call the gateway
+        run: |
+          curl --fail --silent --show-error http://localhost:8080/ping
+          # A chat call without a key must be refused: the security rules are in the image too.
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST http://localhost:8080/v1/chat \
+            --header 'Content-Type: application/json' --data '{"message": "Hello"}')
+          echo "POST /v1/chat without a key: $status"
+          test "$status" = "401"
+
+      - name: Show the gateway's log when something failed
+        if: failure()
+        run: docker compose --profile app logs --no-color app
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose --profile app down --volumes

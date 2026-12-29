@@ -21,7 +21,7 @@ This is a personal learning project and a work in progress.
 - Has admin endpoints, behind an admin token, to create projects, issue and revoke
   keys, and set a project's budget and rate limit.
 
-Not built yet: CI and a load test.
+Not built yet: a load test.
 
 ## Running it locally
 
@@ -39,6 +39,10 @@ pull the configured model (`ollama pull qwen3.5:9b`). To run without it, set
 
 `./mvnw test` runs the tests. They start their own PostgreSQL and Redis in Docker and
 never call the real Claude API or a real Ollama.
+
+Every push and pull request also runs them on GitHub Actions, on Java 21, and builds
+the Docker image and starts it once (`.github/workflows/ci.yml`). The workflow uses no
+secrets.
 
 ## Running it in Docker
 

@@ -556,3 +556,41 @@ throwaway secrets)
 - A compose service with `profiles:` is skipped unless the profile is named, and
   `depends_on` with `condition: service_healthy` waits for a health check, not just for the
   container to start.
+
+### Step 2: a GitHub Actions workflow
+
+**Decisions**
+- One workflow, `.github/workflows/ci.yml`, on every push to `main` and every pull request,
+  with two jobs that run side by side.
+- `test`: Temurin 21 and `./mvnw -B verify`. No `services:` block: the tests start
+  PostgreSQL and Redis themselves through Testcontainers, and the runner has Docker.
+- `image`: `docker compose --profile app up -d --build --wait` with throwaway values, then
+  `/ping` must answer and a chat call without a key must get a 401. Nothing is pushed to
+  a registry.
+- No repository secrets. The workflow's token can only read the code, and the checkout
+  keeps no credentials.
+- The actions are pinned to a major version (`actions/checkout@v7`,
+  `actions/setup-java@v6`), not to a commit.
+- No load test and no timing numbers in CI: shared runners are too uneven for that.
+
+**Checked before the first push** (2026-12-28; the workflow itself only runs on GitHub)
+- A rehearsal of the `test` job: a fresh clone with no `.env`, in an `eclipse-temurin:21-jdk`
+  container with the same Maven command. Three runs with 4 CPUs and one with 2. The
+  first failed, see below; the other three passed with 298 tests.
+- A rehearsal of the `image` job from the same clone, with the workflow's values: the
+  three containers became healthy, `/ping` answered, the chat call got 401.
+
+**Learned**
+- "Works on my machine" had a concrete cause here: my `.env`. The application reads it
+  from the working directory in tests too, so on my machine the admin token is set, and
+  in a fresh clone it is not and startup logs a warning. One streaming test asserted "no
+  warning in the output" over output that included the startup, and failed only in the
+  clone. It now looks only at what is logged after the test begins.
+- Captured output in a test (`OutputCaptureExtension`) can include the application's
+  startup when that test class is the one that starts it.
+- A runner is a clean machine each time. What makes that bearable is caching:
+  `cache: maven` in `setup-java` keeps `~/.m2` between runs, keyed on `pom.xml`.
+- `permissions:` at the top of a workflow narrows what its token may do. The default is
+  wider than a build needs.
+- `docker compose up --wait` returns only when every service is healthy, and fails when
+  one is not, which makes it usable as a test step.

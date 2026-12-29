@@ -110,6 +110,10 @@ class ChatStreamOverHttpTests {
 		ollama.reset();
 	}
 
+	// Both tests look only at what is logged after they begin. The output captured for a
+	// test can include the application's startup, and that has warnings of its own, such
+	// as the one about a missing admin token on a machine with no .env file.
+
 	/** Sends the streaming request and returns as soon as the status line and headers are in. */
 	private HttpResponse<InputStream> startStream() throws Exception {
 		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/chat"))
@@ -139,6 +143,7 @@ class ChatStreamOverHttpTests {
 
 	@Test
 	void textReachesTheCallerWhileTheProviderIsStillAnswering(CapturedOutput output) throws Exception {
+		int loggedBefore = output.getAll().length();
 		// Six pieces, 300 ms apart: start, ping, two pieces of text, the final counts, stop.
 		List<String> pieces = claudeEvents("claude-opus-5-6", 12, 34, "end_turn", "Hi from ", "Claude");
 		claudeApi.streamWith(CLAUDE_STREAM_TYPE, Duration.ofMillis(300), pieces);
@@ -170,12 +175,13 @@ class ChatStreamOverHttpTests {
 		});
 		// The end of a stream is one more pass of the request through the server. Nothing in
 		// that pass may fail: not the security rules, not the rate limit, not the budget.
-		assertThat(output.getAll()).doesNotContain(" ERROR ").doesNotContain(" WARN ");
+		assertThat(output.getAll().substring(loggedBefore)).doesNotContain(" ERROR ").doesNotContain(" WARN ");
 	}
 
 	@Test
 	void whenTheCallerHangsUpTheProviderCallStopsAndAnInterruptedRowIsWritten(CapturedOutput output)
 			throws Exception {
+		int loggedBefore = output.getAll().length();
 		// An answer that would take six seconds: 30 pieces of text, 200 ms apart.
 		List<String> pieces = new ArrayList<>();
 		pieces.add(claudeMessageStart("claude-opus-5-6", 12));
@@ -220,7 +226,8 @@ class ChatStreamOverHttpTests {
 					assertThat(row.getOutputTokens()).isEqualTo(1);
 				}));
 		// A caller hanging up is ordinary. It is logged, but not as something that went wrong.
-		assertThat(output.getAll()).contains("the caller stopped listening").doesNotContain(" ERROR ");
+		assertThat(output.getAll().substring(loggedBefore)).contains("the caller stopped listening")
+			.doesNotContain(" ERROR ");
 	}
 
 }
