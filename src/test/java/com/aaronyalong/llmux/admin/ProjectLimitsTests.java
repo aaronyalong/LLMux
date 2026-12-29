@@ -23,9 +23,9 @@ import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.chat.ChatResponse;
-import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.provider.ProviderChain;
 
 /**
  * Reading and setting a project's budget and rate limit through the admin endpoints,
@@ -51,7 +51,7 @@ class ProjectLimitsTests {
 	private JdbcClient jdbc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	private Project alfred;
 
@@ -59,13 +59,11 @@ class ProjectLimitsTests {
 
 	@BeforeEach
 	void createAProjectWithAKey() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
 		alfred = projects.save(new Project("alfred"));
 		alfredKey = apiKeys.issue(alfred).key();
 		// 1000 input and 300 output tokens on claude-opus-5-6 cost one cent.
-		given(claude.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1000, 300)));
+		given(providers.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1000, 300)));
 	}
 
 	@AfterEach

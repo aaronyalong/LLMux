@@ -346,3 +346,64 @@ Phase 5.
 - `@MockitoBean ClaudeClient` still satisfies the controller, because the mock is a
   `ClaudeClient` and therefore a `ChatProvider`. A mock answers null for every method that
   is not stubbed, including `name()`, so the tests stub it.
+
+### Step 2: Ollama as the second provider, with fallback
+
+**Decisions**
+- `ProviderChain` holds the retry and fallback rules. A provider makes one attempt and
+  reports what happened; it knows nothing about retries or about other providers. The
+  controller asks the chain, and the chain is not a `ChatProvider` itself.
+- The order is configuration: `llmux.providers=claude,ollama`. A name that no provider has
+  stops the application at startup, with the known names in the message.
+- The rule is "fall back when the provider is the problem, not when the request is":
+  - rate limited, overloaded, unavailable: two retries (0.5 s, 1 s), then the next provider;
+  - no key, or key or model rejected: the next provider at once, and an error in the log on
+    every request, not once a minute;
+  - rejected request, too large, refused, read timeout: the caller gets the error.
+- A connection that takes too long to open now counts as "cannot connect" (unavailable),
+  not as a timeout, for both providers. Nothing was sent, so it is safe to retry and to send
+  elsewhere. For Claude this changes that one case from a 504 to a 502.
+- When every provider fails, the caller gets the primary's error.
+- The response has a `provider` field. `stopReason` is passed on in the provider's own
+  words; it is not translated to one vocabulary.
+- Ollama: `POST /api/chat` with `"stream": false`, model `qwen3.5:9b`, no key. A missing
+  model is a 404 and is treated as misconfigured. The model's thinking is left at its
+  default and is not part of the reply.
+- Ollama calls cost $0 through `llmux.pricing.free-providers=ollama`. They are still logged
+  with their tokens and still rate limited. Over budget stays a 402 for every chat call.
+- The usage row's duration is what the caller waited: it includes failed attempts and the
+  waits between them.
+- The tests that are not about providers now mock the chain, not the Claude client: the
+  chain reads each provider's name at startup, before a test can stub a mock.
+- `src/test/resources/config/application.properties` points both providers at a closed
+  port for every Spring test, so a test that forgets to replace them cannot reach the real
+  Claude API or the Ollama on this machine.
+
+**Known limitations (also in the README)**
+- No circuit breaker. During an outage every request pays the retries before it falls back.
+- A fallback answer comes from a much smaller model, with no error to say so. The
+  `provider` field is the only sign.
+
+**Observed once by hand, not measured** (2026-12-28, Ollama 0.40.19, `qwen3.5:9b`, the
+prompt "Reply with the single word: ready")
+- The reply was the one word, and the reasoning came in a separate `message.thinking` field.
+- `eval_count` was 130 in one call and 182 in another for that one-word reply, so it
+  includes the thinking tokens. The Ollama docs do not say either way.
+- The calls took about 23 s (model not loaded) and about 20 s (loaded). Thinking makes the
+  fallback slow; turning it off with `"think": false` is an open option.
+
+**Learned**
+- A constructor or `@Bean` parameter of type `List<SomeInterface>` receives every bean of
+  that type. A `Map<String, SomeInterface>` would receive them by bean name.
+- A `switch` over an enum with no `default` branch does not compile when a constant is
+  added, which forces a decision about the new case.
+- Environment variables bind to properties without a `${...}` placeholder:
+  `LLMUX_OLLAMA_BASE_URL` sets `llmux.ollama.base-url` (relaxed binding).
+- `@DynamicPropertySource` sets a property from a value that is only known at run time,
+  such as the port of a test server.
+- `Set.of(...)` and `Set.copyOf(...)` throw on `contains(null)`. A test found this.
+- `HttpConnectTimeoutException` is a subclass of `HttpTimeoutException`, so the order of
+  the `instanceof` checks decides which one a connect timeout is taken for.
+- The editor's Java extension also compiles into `target/`. A Maven run that overlaps
+  with it can pick up half-built classes ("Unresolved compilation problem"); running again
+  fixes it.

@@ -87,7 +87,7 @@ class ClaudeClientTests {
 		ChatResponse response = client.chat("Hello");
 
 		assertThat(response)
-			.isEqualTo(new ChatResponse("Hi there", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+			.isEqualTo(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
 		server.verify();
 	}
 

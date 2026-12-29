@@ -26,13 +26,13 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.chat.ChatResponse;
-import com.aaronyalong.llmux.claude.ClaudeClient;
+import com.aaronyalong.llmux.provider.ProviderChain;
 import com.jayway.jsonpath.JsonPath;
 
 /**
  * The admin endpoints against the whole application and a real PostgreSQL, with the
  * admin token set the way it is in production: through the LLMUX_ADMIN_TOKEN variable.
- * Only the Claude client is a mock.
+ * Only the provider chain is a mock.
  */
 @SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1",
 		"LLMUX_ADMIN_TOKEN=" + AdminEndpointsTests.ADMIN_TOKEN })
@@ -51,14 +51,12 @@ class AdminEndpointsTests {
 	private JdbcClient jdbc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	@BeforeEach
-	void letClaudeAnswer() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
-		given(claude.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+	void letAProviderAnswer() {
+		given(providers.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
 	}
 
 	@AfterEach
@@ -266,7 +264,7 @@ class AdminEndpointsTests {
 	void theAdminTokenOnTheChatEndpointIs403() {
 		// The administrator is known, but is not a project: there is nothing to charge the call to.
 		assertThat(chat(ADMIN_TOKEN)).hasStatus(403);
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 	}
 
 }

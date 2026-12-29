@@ -24,14 +24,14 @@ import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.chat.ChatResponse;
-import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.provider.ProviderChain;
 
 /**
  * The security rules against the whole application and a real PostgreSQL: keys are
  * issued and revoked through the real service and looked up by their hash. Only the
- * Claude client is a mock.
+ * provider chain is a mock.
  */
 @SpringBootTest(properties = { "ANTHROPIC_API_KEY=key-from-test", "llmux.claude.base-url=http://127.0.0.1:1" })
 @AutoConfigureMockMvc
@@ -55,17 +55,15 @@ class ApiKeyAuthenticationTests {
 	private JdbcClient jdbc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	private IssuedApiKey issued;
 
 	@BeforeEach
 	void createAProjectWithAKey() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
 		issued = apiKeys.issue(projects.save(new Project("alfred")));
-		given(claude.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+		given(providers.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
 	}
 
 	@AfterEach
@@ -86,7 +84,7 @@ class ApiKeyAuthenticationTests {
 			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
 			.hasHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("unauthenticated");
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 	}
 
 	@Test

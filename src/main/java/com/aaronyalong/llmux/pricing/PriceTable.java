@@ -40,8 +40,15 @@ public class PriceTable {
 		this.highest = new ModelPrice(maxInput, maxOutput);
 	}
 
-	/** The cost of one call in US dollars. */
-	public BigDecimal costUsd(String model, long inputTokens, long outputTokens) {
+	/**
+	 * The cost of one call in US dollars. A call answered by a free provider costs
+	 * nothing, whatever the model; for every other provider the model decides the price.
+	 */
+	public BigDecimal costUsd(String provider, String model, long inputTokens, long outputTokens) {
+		// An immutable Set throws on contains(null), so the null check comes first.
+		if (provider != null && props.freeProviders().contains(provider)) {
+			return BigDecimal.ZERO.setScale(SCALE);
+		}
 		ModelPrice price = priceOf(model);
 		return BigDecimal.valueOf(inputTokens).multiply(price.inputPerMtok())
 			.add(BigDecimal.valueOf(outputTokens).multiply(price.outputPerMtok()))

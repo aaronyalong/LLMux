@@ -93,6 +93,22 @@ class UsageRecorderTests {
 	}
 
 	@Test
+	void savesACallToAFreeProviderWithACostOfZero() {
+		recorder.record(alfredKey, "ollama", "qwen3.5:9b", 1200, 3400, Duration.ofMillis(5));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(usageRecords.findAll()).singleElement().satisfies(row -> {
+			assertThat(row.getProvider()).isEqualTo("ollama");
+			assertThat(row.getModel()).isEqualTo("qwen3.5:9b");
+			// The tokens are still counted; ollama is under llmux.pricing.free-providers.
+			assertThat(row.getInputTokens()).isEqualTo(1200);
+			assertThat(row.getOutputTokens()).isEqualTo(3400);
+			assertThat(row.getCostUsd()).isEqualByComparingTo("0");
+		});
+	}
+
+	@Test
 	void roundsTheDurationDownToWholeMilliseconds() {
 		recorder.record(alfredKey, "claude", "claude-opus-5-6", 1, 2, Duration.ofNanos(2_999_999));
 		entityManager.flush();

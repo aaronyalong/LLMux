@@ -1,7 +1,5 @@
 package com.aaronyalong.llmux.claude;
 
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -23,6 +21,7 @@ import com.aaronyalong.llmux.claude.ClaudeApi.OutputConfig;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 import com.aaronyalong.llmux.provider.ChatProvider;
+import com.aaronyalong.llmux.provider.TransportFailures;
 
 /**
  * Calls the Claude Messages API. Every failure leaves this class as a
@@ -106,7 +105,7 @@ public class ClaudeClient implements ChatProvider {
 		ChatResponse.Usage usage = (response.usage() != null)
 				? new ChatResponse.Usage(response.usage().inputTokens(), response.usage().outputTokens())
 				: new ChatResponse.Usage(0, 0);
-		return new ChatResponse(reply, response.model(), response.stopReason(), usage);
+		return new ChatResponse(reply, NAME, response.model(), response.stopReason(), usage);
 	}
 
 	private ProviderException fromErrorResponse(RestClientResponseException ex) {
@@ -150,8 +149,7 @@ public class ClaudeClient implements ChatProvider {
 	}
 
 	private ProviderException fromIoFailure(ResourceAccessException ex) {
-		Throwable cause = ex.getCause();
-		boolean timedOut = cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException;
+		boolean timedOut = TransportFailures.kindOf(ex) == Kind.TIMEOUT;
 		log.warn("Claude API {}: {}", timedOut ? "timed out" : "could not be reached", ex.getMessage());
 		return timedOut ? new ProviderException(Kind.TIMEOUT, "The Claude API timed out.", ex)
 				: new ProviderException(Kind.UNAVAILABLE, "The Claude API could not be reached.", ex);

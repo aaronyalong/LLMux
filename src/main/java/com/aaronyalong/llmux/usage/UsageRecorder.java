@@ -35,12 +35,13 @@ public class UsageRecorder {
 	 * Such a call is missing from the usage log, and so from the project's budget.
 	 *
 	 * @param apiKey the key the caller authenticated with; its project is the one charged
-	 * @param duration how long the provider took to answer
+	 * @param provider the provider that answered
+	 * @param duration how long the caller waited for the providers
 	 */
 	public void record(ApiKey apiKey, String provider, String model, long inputTokens, long outputTokens,
 			Duration duration) {
 		long durationMs = duration.toMillis();
-		BigDecimal costUsd = prices.costUsd(model, inputTokens, outputTokens);
+		BigDecimal costUsd = prices.costUsd(provider, model, inputTokens, outputTokens);
 		try {
 			usageRecords.save(
 					new UsageRecord(apiKey, provider, model, inputTokens, outputTokens, costUsd, durationMs));

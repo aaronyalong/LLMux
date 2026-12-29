@@ -23,9 +23,9 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.chat.ChatResponse;
-import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.provider.ProviderChain;
 
 /**
  * The default policy: when Redis cannot be reached, requests are let through.
@@ -53,17 +53,15 @@ class RedisDownAllowTests {
 	private JdbcClient jdbc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	private String key;
 
 	@BeforeEach
 	void createAProjectWithAKey() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
 		key = apiKeys.issue(projects.save(new Project("alfred"))).key();
-		given(claude.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+		given(providers.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
 	}
 
 	@AfterEach
@@ -86,7 +84,7 @@ class RedisDownAllowTests {
 	void chatStillWorksWithoutRedis() {
 		assertThat(chat()).hasStatusOk();
 		assertThat(chat()).hasStatusOk();
-		then(claude).should(times(2)).chat(anyString());
+		then(providers).should(times(2)).chat(anyString());
 	}
 
 }

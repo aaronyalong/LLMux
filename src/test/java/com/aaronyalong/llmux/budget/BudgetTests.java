@@ -27,13 +27,13 @@ import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.chat.ChatResponse;
-import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
+import com.aaronyalong.llmux.provider.ProviderChain;
 
 /**
  * Budgets on the real chat endpoint, with a real PostgreSQL. The default budget is one
- * cent here, and the mocked Claude reports 1000 input and 300 output tokens, which at
+ * cent here, and the mocked provider reports 1000 input and 300 output tokens, which at
  * the configured claude-opus-5-6 prices ($4 and $20 per million) is exactly one cent.
  * So one call uses up the default budget.
  */
@@ -56,7 +56,7 @@ class BudgetTests {
 	private JdbcClient jdbc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	private Project alfred;
 
@@ -64,11 +64,9 @@ class BudgetTests {
 
 	@BeforeEach
 	void createAProjectWithAKey() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
 		alfred = projects.save(new Project("alfred"));
 		alfredKey = apiKeys.issue(alfred);
-		claudeAnswersWithModel("claude-opus-5-6");
+		aProviderAnswersWithModel("claude-opus-5-6");
 	}
 
 	@AfterEach
@@ -76,9 +74,9 @@ class BudgetTests {
 		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
 	}
 
-	private void claudeAnswersWithModel(String model) {
-		given(claude.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", model, "end_turn", new ChatResponse.Usage(1000, 300)));
+	private void aProviderAnswersWithModel(String model) {
+		given(providers.chat(anyString()))
+			.willReturn(new ChatResponse("Hi", "claude", model, "end_turn", new ChatResponse.Usage(1000, 300)));
 	}
 
 	private MvcTestResult chat(String key) {
@@ -116,7 +114,7 @@ class BudgetTests {
 	@Test
 	void chargesAModelWithoutAPriceAtTheHighestPrice() {
 		setBudget(alfred, "1.00");
-		claudeAnswersWithModel("a-model-with-no-configured-price");
+		aProviderAnswersWithModel("a-model-with-no-configured-price");
 
 		assertThat(chat(alfredKey.key())).hasStatusOk();
 
@@ -135,8 +133,8 @@ class BudgetTests {
 		assertThat(second).bodyJson().extractingPath("$.code").isEqualTo("budget_exceeded");
 		assertThat(second).bodyJson().extractingPath("$.budgetUsd").isEqualTo(0.01);
 		assertThat(second).bodyJson().extractingPath("$.spentUsd").isEqualTo(0.01);
-		// The refused call never reached Claude and cost nothing.
-		then(claude).should(times(1)).chat(anyString());
+		// The refused call never reached a provider and cost nothing.
+		then(providers).should(times(1)).chat(anyString());
 		assertThat(jdbc.sql("SELECT count(*) FROM usage_log").query(Long.class).single()).isEqualTo(1);
 	}
 
@@ -172,7 +170,7 @@ class BudgetTests {
 		setBudget(alfred, "0.00");
 
 		assertThat(chat(alfredKey.key())).hasStatus(402);
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 	}
 
 	@Test

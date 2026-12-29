@@ -27,15 +27,15 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
-import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 import com.aaronyalong.llmux.project.Project;
+import com.aaronyalong.llmux.provider.ProviderChain;
 import com.aaronyalong.llmux.security.SecurityConfig;
 import com.aaronyalong.llmux.usage.UsageRecorder;
 
 /**
- * Web-layer tests. ClaudeClient, UsageRecorder and ApiKeyService are replaced by Mockito
+ * Web-layer tests. ProviderChain, UsageRecorder and ApiKeyService are replaced by Mockito
  * mocks, so these check only what the security rules, the controller and the exception
  * handler do. No database is started here: the mocked ApiKeyService knows one key.
  */
@@ -53,7 +53,7 @@ class ChatControllerTests {
 	private MockMvcTester mvc;
 
 	@MockitoBean
-	private ClaudeClient claude;
+	private ProviderChain providers;
 
 	@MockitoBean
 	private UsageRecorder usage;
@@ -63,8 +63,6 @@ class ChatControllerTests {
 
 	@BeforeEach
 	void knowOneKey() {
-		// A mock answers null for everything, including its own name, unless told otherwise.
-		given(claude.name()).willReturn("claude");
 		apiKey = mock(ApiKey.class);
 		given(apiKey.getProject()).willReturn(alfred);
 		given(apiKeys.findActive(KEY)).willReturn(Optional.of(apiKey));
@@ -88,7 +86,7 @@ class ChatControllerTests {
 			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
 			.hasHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("unauthenticated");
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 		then(usage).shouldHaveNoInteractions();
 	}
 
@@ -122,8 +120,8 @@ class ChatControllerTests {
 
 	@Test
 	void acceptsTheSchemeInAnyCase() {
-		given(claude.chat("Hello"))
-			.willReturn(new ChatResponse("Hi there", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+		given(providers.chat("Hello"))
+			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
 
 		assertThat(postChat("""
 				{"message": "Hello"}
@@ -132,8 +130,8 @@ class ChatControllerTests {
 
 	@Test
 	void returnsTheReply() {
-		given(claude.chat("Hello"))
-			.willReturn(new ChatResponse("Hi there", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+		given(providers.chat("Hello"))
+			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
 
 		MvcTestResult result = postChat("""
 				{"message": "Hello"}
@@ -141,6 +139,7 @@ class ChatControllerTests {
 
 		assertThat(result).hasStatusOk().bodyJson().isStrictlyEqualTo("""
 				{"reply": "Hi there",
+				 "provider": "claude",
 				 "model": "claude-opus-5-6",
 				 "stopReason": "end_turn",
 				 "usage": {"inputTokens": 12, "outputTokens": 34}}
@@ -159,14 +158,14 @@ class ChatControllerTests {
 		assertThat(result).hasStatus(400).hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("invalid_request");
 		assertThat(result).bodyJson().extractingPath("$.errors.message").isEqualTo("must not be blank");
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 		then(usage).shouldHaveNoInteractions();
 	}
 
 	@Test
 	void rejectsAMissingMessage() {
 		assertThat(postChat("{}")).hasStatus(400);
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 		then(usage).shouldHaveNoInteractions();
 	}
 
@@ -175,7 +174,7 @@ class ChatControllerTests {
 		MvcTestResult result = postChat("{not json");
 
 		assertThat(result).hasStatus(400).hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
-		then(claude).shouldHaveNoInteractions();
+		then(providers).shouldHaveNoInteractions();
 		then(usage).shouldHaveNoInteractions();
 	}
 
@@ -186,7 +185,7 @@ class ChatControllerTests {
 			"UNAVAILABLE, 502, provider_unavailable", "NOT_CONFIGURED, 503, provider_not_configured",
 			"OVERLOADED, 503, provider_overloaded", "TIMEOUT, 504, provider_timeout" })
 	void mapsProviderErrorsToStatusCodes(Kind kind, int status, String code) {
-		given(claude.chat(anyString())).willThrow(new ProviderException(kind, "what went wrong"));
+		given(providers.chat(anyString())).willThrow(new ProviderException(kind, "what went wrong"));
 
 		MvcTestResult result = postChat("""
 				{"message": "Hello"}

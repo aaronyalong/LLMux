@@ -9,6 +9,8 @@ This is a personal learning project and a work in progress.
 ## What it does today
 
 - Forwards `POST /v1/chat` to the Claude API and returns the reply.
+- Falls back to a second provider, a local Ollama model, when Claude fails. The reply
+  says which provider and model answered.
 - Issues an API key per project. Keys are stored as SHA-256 hashes, shown once when
   issued, and can be revoked.
 - Requires a valid key on every chat request (`Authorization: Bearer <key>`).
@@ -18,7 +20,7 @@ This is a personal learning project and a work in progress.
 - Has admin endpoints, behind an admin token, to create projects, issue and revoke
   keys, and set a project's budget and rate limit.
 
-Not built yet: a second provider with fallback, streaming responses, CI, and a load test.
+Not built yet: streaming responses, CI, and a load test.
 
 ## Running it locally
 
@@ -30,8 +32,47 @@ docker compose up -d        # PostgreSQL and Redis
 ./mvnw spring-boot:run
 ```
 
+The fallback provider is optional. To use it, install [Ollama](https://ollama.com) and
+pull the configured model (`ollama pull qwen3.5:9b`). To run without it, set
+`llmux.providers=claude`.
+
 `./mvnw test` runs the tests. They start their own PostgreSQL and Redis in Docker and
-never call the real Claude API.
+never call the real Claude API or a real Ollama.
+
+## Providers and fallback
+
+`llmux.providers=claude,ollama` lists the providers in the order they are tried. The
+first one answers unless it fails. A caller cannot choose a provider. The reply shows
+who answered:
+
+```json
+{"reply": "...", "provider": "ollama", "model": "qwen3.5:9b", "stopReason": "stop",
+ "usage": {"inputTokens": 11, "outputTokens": 18}}
+```
+
+The gateway falls back when the provider is the problem, not when the request is:
+
+| What the provider did | Tried again | Next provider asked |
+|---|---|---|
+| Rate limited (429), overloaded (529), server error, could not be reached | yes, twice | yes |
+| No key configured, or key or model rejected | no | yes, and an error is logged each time |
+| Rejected the request (400), request too large (413) | no | no |
+| Refused to answer | no | no |
+| Took too long to answer | no | no |
+
+- A refused request is never sent to another model, because that would route around the
+  refusal.
+- When every provider fails, the caller gets the error of the first one.
+- `stopReason` is the provider's own word: Claude says `end_turn` or `max_tokens` where
+  Ollama says `stop` or `length`.
+
+| Setting | Default | Property |
+|---|---|---|
+| Providers, in order | `claude,ollama` | `llmux.providers` |
+| Waits before each retry | 0.5 s, then 1 s | `llmux.retry-delays` |
+| Ollama address | `http://localhost:11434` | `llmux.ollama.base-url` |
+| Ollama model | `qwen3.5:9b` | `llmux.ollama.model` |
+| Providers that cost nothing | `ollama` | `llmux.pricing.free-providers` |
 
 ## Limits and budgets
 
@@ -49,6 +90,11 @@ it gets `402`. The budget month is the calendar month in UTC.
 The cost of a call is its token counts multiplied by the prices under
 `llmux.pricing.models` in `application.properties`. A model that has no price there is
 charged at the highest price in the table.
+
+A call answered by a provider under `llmux.pricing.free-providers` costs $0. It is
+still logged with its tokens, and it still counts against the rate limit. A project
+that is over its budget gets `402` for every chat call. It is not served by the free
+provider instead.
 
 ## Known limitations
 
@@ -70,6 +116,16 @@ the attempt that produced the reply. When a refused request is answered by a fal
 model, an earlier attempt the provider may also have billed is not counted. Cache,
 batch and other special prices are not modelled. The provider's invoice is what was
 really charged.
+
+**There is no circuit breaker.** The gateway does not remember that a provider is
+down. During an outage, every request tries the failing provider first, with both
+retries, before it falls back. With the default settings that adds the two waits
+(1.5 seconds in total) to every request, plus up to the connect timeout (5 seconds for
+Claude) for each of the three attempts when the provider cannot be reached at all.
+
+**A fallback answer comes from a different model.** The local model is much smaller
+than the primary one, so the quality of an answer can drop without an error. Check
+the `provider` field of the reply if that matters to the caller.
 
 **Rate limits depend on Redis.** By default, when Redis cannot be reached, requests
 are let through and an error is logged, so only the budget limits spending during a
