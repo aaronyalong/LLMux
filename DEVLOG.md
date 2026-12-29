@@ -85,3 +85,36 @@ tests that run against a real PostgreSQL 18 through Testcontainers.
   `@ServiceConnection` hands the container's URL, user and password to Spring.
 - Hibernate delays SQL until a flush, so a constraint violation only appears at
   `saveAndFlush`, not at `save`.
+
+### Step 2: API keys, stored hashed
+
+**Done:** Migration `V2__create_api_keys.sql`, the `ApiKey` entity with a `@ManyToOne` link to
+its project, and `ApiKeyService`, which issues a key, finds an active key from the value a
+caller presents, and revokes a key. No new dependency and no HTTP endpoint yet.
+
+**Decisions**
+- Hashed, not encrypted. The gateway only ever has to check a key a caller presents, never
+  to read one back, so nothing reversible is stored and there is no decryption key to protect.
+- SHA-256 without a salt, not bcrypt or Argon2. A key is 256 random bits, so guessing is
+  hopeless at any hash speed, and an unsalted hash is the same every time, which lets a key be
+  found with one lookup on a unique index. Slow salted hashes are for passwords people choose.
+- Key format `llmux_` + 32 random bytes in URL-safe Base64. The fixed prefix makes a leaked key
+  recognisable. The first 14 characters are stored as `key_prefix` to tell keys apart in a list.
+- The key exists only in the `IssuedApiKey` returned by `issue`. A lost key cannot be
+  recovered: revoke it and issue another. Revoking sets `revoked_at`; the row is kept.
+- A project with keys cannot be deleted (plain foreign key, no cascade).
+- No endpoint for issuing keys until Phase 4: without authentication, anyone who can reach
+  the port could mint one.
+
+**Learned**
+- `@ManyToOne(fetch = LAZY)` leaves a placeholder that is filled on first use, and only while
+  a transaction is open. With `open-in-view=false`, reading it later throws
+  `LazyInitializationException`. `@EntityGraph` on the repository method loads it in the same
+  query with a join.
+- `@Transactional` on a service method opens a transaction around it. Inside one, a changed
+  entity is written at commit without a `save` call (dirty checking).
+- `@DataJpaTest` wraps each test in its own transaction, which hides both of those mistakes.
+  `@Transactional(propagation = NOT_SUPPORTED)` on the test class turns that off; the tests
+  then have to delete their own rows.
+- Hibernate's `validate` checks tables, columns and types, not constraints: the foreign key
+  and the unique index are enforced only by the migration.
