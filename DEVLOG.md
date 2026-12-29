@@ -208,3 +208,36 @@ a project, makes `project_id` `NOT NULL`, and adds `api_key_id` as a `NOT NULL` 
 - A migration that changes existing data needs a test that starts with data. Flyway can be
   run by hand in a test (`Flyway.configure()...target("3")`) to stop at an older version,
   insert old-style rows, and then migrate the rest.
+
+### Step 3: admin endpoints behind an admin token
+
+**Done:** `POST /admin/projects`, `POST /admin/projects/{id}/keys`,
+`GET /admin/projects/{id}/keys` and `DELETE /admin/keys/{id}`, all requiring the ADMIN role.
+The role is given by the token in `LLMUX_ADMIN_TOKEN`. This completes Phase 4.
+
+**Decisions**
+- No token configured means the admin endpoints are closed: the rule for `/admin/**` is always
+  there and `AdminToken` matches nothing, not even an empty value. A warning is logged at start.
+- The token is compared in constant time: both sides are hashed with SHA-256 and the digests
+  compared with `MessageDigest.isEqual`, so neither the content nor the length shows in timing.
+- A token shorter than 32 characters stops the application from starting. The error message
+  does not repeat the token.
+- One filter (`BearerAuthenticationFilter`) and one chain for both kinds of caller. A project
+  key on `/admin/**` is a 403, and so is the admin token on `/v1/chat`: both callers are known,
+  neither is allowed there.
+- The issued key is in the body of the issue response and nowhere else. Log lines carry the
+  key's id and prefix. A key list item is `id`, `keyPrefix` and `status`; the id is needed to
+  revoke.
+- Revoking is `DELETE /admin/keys/{id}` and is idempotent. The row stays, marked revoked.
+- A duplicate project name is a 409, decided by the database's unique constraint and not by a
+  check before the insert, which two simultaneous requests could both pass.
+- Not built: listing projects, renaming or deleting them.
+
+**Learned**
+- `@Value("${name:default}")` injects a single setting; `@ConfigurationProperties` is for groups.
+- Roles are plain strings on the `Authentication`. `hasRole("ADMIN")` checks for `ROLE_ADMIN`.
+- 401 or 403 falls out of the chain by itself: anonymous and denied is 401, authenticated and
+  denied is 403.
+- `OutputCaptureExtension` lets a test read everything the application logged, which is how
+  "the key is never logged" became a test instead of a promise.
+- `String.equals` returns at the first different character, so it must not be used on secrets.

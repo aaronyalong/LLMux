@@ -1,5 +1,6 @@
 package com.aaronyalong.llmux.apikey;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -14,5 +15,8 @@ interface ApiKeyRepository extends JpaRepository<ApiKey, Long> {
 	 */
 	@EntityGraph(attributePaths = "project")
 	Optional<ApiKey> findByKeyHash(String keyHash);
+
+	/** Derived from the name: keys whose project has this id, oldest first. */
+	List<ApiKey> findByProjectIdOrderById(Long projectId);
 
 }

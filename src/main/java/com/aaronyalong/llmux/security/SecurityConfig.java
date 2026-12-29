@@ -2,7 +2,10 @@ package com.aaronyalong.llmux.security;
 
 import jakarta.servlet.DispatcherType;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -30,8 +33,24 @@ import com.aaronyalong.llmux.apikey.ApiKeyService;
 @EnableWebSecurity
 public class SecurityConfig {
 
+	private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+
+	/**
+	 * {@code @Value} injects one setting directly; the part after the colon is the
+	 * default, here empty. For a single value this is lighter than a
+	 * {@code @ConfigurationProperties} class.
+	 */
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, ApiKeyService apiKeys,
+	AdminToken adminToken(@Value("${llmux.admin.token:}") String configured) {
+		AdminToken adminToken = new AdminToken(configured);
+		if (!adminToken.isEnabled()) {
+			log.warn("LLMUX_ADMIN_TOKEN is not set: the admin endpoints are disabled.");
+		}
+		return adminToken;
+	}
+
+	@Bean
+	SecurityFilterChain securityFilterChain(HttpSecurity http, AdminToken adminToken, ApiKeyService apiKeys,
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver) throws Exception {
 		SecurityProblemHandler problems = new SecurityProblemHandler(resolver);
 
@@ -41,7 +60,8 @@ public class SecurityConfig {
 			.csrf(AbstractHttpConfigurer::disable)
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			// Authentication: find out who is calling. Placed where Spring's own login filters go.
-			.addFilterBefore(new ApiKeyAuthenticationFilter(apiKeys), UsernamePasswordAuthenticationFilter.class)
+			.addFilterBefore(new BearerAuthenticationFilter(adminToken, apiKeys),
+					UsernamePasswordAuthenticationFilter.class)
 			// Authorization: decide what that caller may do. The first matching rule wins.
 			.authorizeHttpRequests(rules -> rules
 				// When a request fails, the server re-dispatches it to /error to render the
@@ -49,6 +69,8 @@ public class SecurityConfig {
 				.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 				.requestMatchers("/ping").permitAll()
 				.requestMatchers("/v1/**").hasRole("PROJECT")
+				// Always required. With no admin token configured nobody can have this role.
+				.requestMatchers("/admin/**").hasRole("ADMIN")
 				// Anything not listed above is closed, including paths added later by mistake.
 				.anyRequest().denyAll())
 			// What to answer when a rule says no: 401 for an anonymous caller, 403 for a known one.

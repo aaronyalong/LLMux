@@ -135,7 +135,7 @@ class ApiKeyAuthenticationTests {
 	@Test
 	void aValidKeyOnAPathThatIsNotOpenedIs403() {
 		MvcTestResult result = mvc.get()
-			.uri("/admin/projects")
+			.uri("/internal/anything")
 			.header(HttpHeaders.AUTHORIZATION, "Bearer " + issued.key())
 			.exchange();
 
@@ -145,7 +145,7 @@ class ApiKeyAuthenticationTests {
 
 	@Test
 	void noKeyOnAPathThatIsNotOpenedIs401() {
-		MvcTestResult result = mvc.get().uri("/admin/projects").exchange();
+		MvcTestResult result = mvc.get().uri("/internal/anything").exchange();
 
 		assertThat(result).hasStatus(401).hasHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
 	}

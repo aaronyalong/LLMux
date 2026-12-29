@@ -1,5 +1,6 @@
 package com.aaronyalong.llmux.apikey;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
@@ -41,6 +42,12 @@ public class ApiKeyService {
 			return Optional.empty();
 		}
 		return apiKeys.findByKeyHash(ApiKeys.hash(presentedKey)).filter(key -> !key.isRevoked());
+	}
+
+	/** All keys of a project, active and revoked, oldest first. */
+	@Transactional(readOnly = true)
+	public List<ApiKey> findByProject(long projectId) {
+		return apiKeys.findByProjectIdOrderById(projectId);
 	}
 
 	/**

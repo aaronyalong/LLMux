@@ -45,12 +45,26 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return problem;
 	}
 
+	@ExceptionHandler(NotFoundException.class)
+	ProblemDetail handleNotFound(NotFoundException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+		problem.setProperty("code", "not_found");
+		return problem;
+	}
+
+	@ExceptionHandler(ConflictException.class)
+	ProblemDetail handleConflict(ConflictException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+		problem.setProperty("code", "conflict");
+		return problem;
+	}
+
 	/** 401: the gateway does not know who is calling. No key, or a key that is unknown or revoked. */
 	@ExceptionHandler(AuthenticationException.class)
 	ResponseEntity<ProblemDetail> handleUnauthenticated(AuthenticationException ex) {
 		// One message for every cause, so a caller cannot probe which keys exist or were revoked.
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
-				"A valid API key is required. Send it as 'Authorization: Bearer <key>'.");
+				"Valid credentials are required. Send them as 'Authorization: Bearer <key>'.");
 		problem.setProperty("code", "unauthenticated");
 		// HTTP requires a 401 to say which kind of credentials the server accepts.
 		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -62,7 +76,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(AccessDeniedException.class)
 	ProblemDetail handleForbidden(AccessDeniedException ex) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
-				"This API key is not allowed to use this endpoint.");
+				"These credentials are not allowed to use this endpoint.");
 		problem.setProperty("code", "forbidden");
 		return problem;
 	}
