@@ -29,6 +29,9 @@ import com.aaronyalong.llmux.error.ProviderException.Kind;
  */
 public class ClaudeClient {
 
+	/** The name this provider is stored under in the usage log. */
+	public static final String PROVIDER = "claude";
+
 	private static final Logger log = LoggerFactory.getLogger(ClaudeClient.class);
 
 	private static final String API_VERSION = "2026-10-21";

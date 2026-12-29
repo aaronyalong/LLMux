@@ -1,9 +1,14 @@
 package com.aaronyalong.llmux.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+
+import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,10 +23,12 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import com.aaronyalong.llmux.claude.ClaudeClient;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.usage.UsageRecorder;
 
 /**
- * Web-layer tests. The real ClaudeClient is replaced by a Mockito mock, so these check
- * only what the controller and the exception handler do with its results.
+ * Web-layer tests. The real ClaudeClient and UsageRecorder are replaced by Mockito mocks,
+ * so these check only what the controller and the exception handler do. No database is
+ * started here.
  */
 @WebMvcTest(ChatController.class)
 class ChatControllerTests {
@@ -31,6 +38,9 @@ class ChatControllerTests {
 
 	@MockitoBean
 	private ClaudeClient claude;
+
+	@MockitoBean
+	private UsageRecorder usage;
 
 	private MvcTestResult postChat(String json) {
 		return mvc.post().uri("/v1/chat").contentType(MediaType.APPLICATION_JSON).content(json).exchange();
@@ -51,6 +61,9 @@ class ChatControllerTests {
 				 "stopReason": "end_turn",
 				 "usage": {"inputTokens": 12, "outputTokens": 34}}
 				""");
+		// One usage record, with no project until Phase 4.
+		then(usage).should()
+			.record(isNull(), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
 	}
 
 	@Test
@@ -63,12 +76,14 @@ class ChatControllerTests {
 		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("invalid_request");
 		assertThat(result).bodyJson().extractingPath("$.errors.message").isEqualTo("must not be blank");
 		then(claude).shouldHaveNoInteractions();
+		then(usage).shouldHaveNoInteractions();
 	}
 
 	@Test
 	void rejectsAMissingMessage() {
 		assertThat(postChat("{}")).hasStatus(400);
 		then(claude).shouldHaveNoInteractions();
+		then(usage).shouldHaveNoInteractions();
 	}
 
 	@Test
@@ -77,6 +92,7 @@ class ChatControllerTests {
 
 		assertThat(result).hasStatus(400).hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
 		then(claude).shouldHaveNoInteractions();
+		then(usage).shouldHaveNoInteractions();
 	}
 
 	@ParameterizedTest
@@ -95,6 +111,7 @@ class ChatControllerTests {
 		assertThat(result).hasStatus(status).hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo(code);
 		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("what went wrong");
+		then(usage).shouldHaveNoInteractions();
 	}
 
 }

@@ -1,0 +1,101 @@
+package com.aaronyalong.llmux.usage;
+
+import java.time.Instant;
+
+import com.aaronyalong.llmux.project.Project;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+
+/**
+ * One row of the {@code usage_log} table: one answered provider call. Rows are only
+ * ever inserted, so every column is {@code updatable = false} and there are no setters.
+ */
+@Entity
+@Table(name = "usage_log")
+public class UsageRecord {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	/** Null until Phase 4: without authentication the caller's project is unknown. */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "project_id", updatable = false)
+	private Project project;
+
+	@Column(nullable = false, updatable = false, length = 32)
+	private String provider;
+
+	/** The model that answered, which can differ from the configured one after a fallback. */
+	@Column(nullable = false, updatable = false, length = 100)
+	private String model;
+
+	@Column(name = "input_tokens", nullable = false, updatable = false)
+	private long inputTokens;
+
+	@Column(name = "output_tokens", nullable = false, updatable = false)
+	private long outputTokens;
+
+	/** How long the provider took to answer. */
+	@Column(name = "duration_ms", nullable = false, updatable = false)
+	private long durationMs;
+
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private Instant createdAt;
+
+	/** For JPA only. */
+	protected UsageRecord() {
+	}
+
+	UsageRecord(Project project, String provider, String model, long inputTokens, long outputTokens,
+			long durationMs) {
+		this.project = project;
+		this.provider = provider;
+		this.model = model;
+		this.inputTokens = inputTokens;
+		this.outputTokens = outputTokens;
+		this.durationMs = durationMs;
+		this.createdAt = Instant.now();
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public Project getProject() {
+		return project;
+	}
+
+	public String getProvider() {
+		return provider;
+	}
+
+	public String getModel() {
+		return model;
+	}
+
+	public long getInputTokens() {
+		return inputTokens;
+	}
+
+	public long getOutputTokens() {
+		return outputTokens;
+	}
+
+	public long getDurationMs() {
+		return durationMs;
+	}
+
+	public Instant getCreatedAt() {
+		return createdAt;
+	}
+
+}

@@ -118,3 +118,33 @@ caller presents, and revokes a key. No new dependency and no HTTP endpoint yet.
   then have to delete their own rows.
 - Hibernate's `validate` checks tables, columns and types, not constraints: the foreign key
   and the unique index are enforced only by the migration.
+
+### Step 3: usage log, written on each chat call
+
+**Done:** Migration `V3__create_usage_log.sql`, the `UsageRecord` entity, and `UsageRecorder`,
+which `ChatController` calls after every answered `/v1/chat` request. A row holds the project,
+provider, the model that answered, input and output tokens, and the provider call's duration
+in milliseconds. This completes Phase 3.
+
+**Decisions**
+- `project_id` is nullable until Phase 4, because an unauthenticated request has no project.
+  The Phase 4 migration deletes the rows without a project and makes the column `NOT NULL`.
+- Only answered calls are logged. A failed call throws before the recorder runs, and the
+  current error type carries no token counts.
+- Tokens only, no cost. Prices come with budgets in Phase 5.
+- `duration_ms` is the time spent waiting for the provider, measured with `System.nanoTime()`
+  around the client call, not the whole HTTP request.
+- The recorder never throws. When the row cannot be saved, the caller still gets the reply
+  (the tokens are already spent) and the numbers are written to the error log.
+- The model stored is the one in the provider's response, which can differ from the
+  configured model after a fallback.
+
+**Learned**
+- Every Spring Data repository method runs in its own transaction, so a single `save` needs
+  no `@Transactional` on the service.
+- The provider call happens outside any transaction. With `open-in-view=false` no database
+  connection is held while waiting for the provider.
+- `@SpringBootTest` with `@AutoConfigureMockMvc` runs requests through the whole application
+  without opening a port. `@MockitoBean` there replaces one bean and leaves the rest real.
+- A `@WebMvcTest` only creates the controller, so every bean the controller needs has to be
+  supplied as a mock: adding `UsageRecorder` to the controller meant adding one to the test.
