@@ -11,19 +11,22 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
-import com.aaronyalong.llmux.claude.ClaudeClient;
+import com.aaronyalong.llmux.provider.ChatProvider;
 import com.aaronyalong.llmux.usage.UsageRecorder;
 
 @RestController
 @RequestMapping("/v1")
 public class ChatController {
 
-	private final ClaudeClient claude;
+	private final ChatProvider provider;
 
 	private final UsageRecorder usage;
 
-	ChatController(ClaudeClient claude, UsageRecorder usage) {
-		this.claude = claude;
+	/**
+	 * Spring injects the one bean that implements ChatProvider, whichever class it is.
+	 */
+	ChatController(ChatProvider provider, UsageRecorder usage) {
+		this.provider = provider;
 		this.usage = usage;
 	}
 
@@ -38,10 +41,10 @@ public class ChatController {
 	@PostMapping("/chat")
 	ChatResponse chat(@AuthenticationPrincipal ApiKey apiKey, @Valid @RequestBody ChatRequest request) {
 		long start = System.nanoTime();
-		ChatResponse response = claude.chat(request.message());
+		ChatResponse response = provider.chat(request.message());
 		Duration duration = Duration.ofNanos(System.nanoTime() - start);
 
-		usage.record(apiKey, ClaudeClient.PROVIDER, response.model(), response.usage().inputTokens(),
+		usage.record(apiKey, provider.name(), response.model(), response.usage().inputTokens(),
 				response.usage().outputTokens(), duration);
 		return response;
 	}

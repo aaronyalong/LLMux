@@ -22,15 +22,15 @@ import com.aaronyalong.llmux.claude.ClaudeApi.MessagesResponse;
 import com.aaronyalong.llmux.claude.ClaudeApi.OutputConfig;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.provider.ChatProvider;
 
 /**
  * Calls the Claude Messages API. Every failure leaves this class as a
  * {@link ProviderException}; nothing HTTP-specific leaks to the controller.
  */
-public class ClaudeClient {
+public class ClaudeClient implements ChatProvider {
 
-	/** The name this provider is stored under in the usage log. */
-	public static final String PROVIDER = "claude";
+	private static final String NAME = "claude";
 
 	private static final Logger log = LoggerFactory.getLogger(ClaudeClient.class);
 
@@ -52,6 +52,12 @@ public class ClaudeClient {
 			.build();
 	}
 
+	@Override
+	public String name() {
+		return NAME;
+	}
+
+	@Override
 	public ChatResponse chat(String message) {
 		if (!props.hasApiKey()) {
 			throw new ProviderException(Kind.NOT_CONFIGURED, "The Claude provider has no API key configured.");

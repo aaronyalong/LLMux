@@ -59,6 +59,8 @@ class ProjectLimitsTests {
 
 	@BeforeEach
 	void createAProjectWithAKey() {
+		// A mock answers null for everything, including its own name, unless told otherwise.
+		given(claude.name()).willReturn("claude");
 		alfred = projects.save(new Project("alfred"));
 		alfredKey = apiKeys.issue(alfred).key();
 		// 1000 input and 300 output tokens on claude-opus-5-6 cost one cent.

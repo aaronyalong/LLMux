@@ -323,3 +323,26 @@ Phase 5.
   avoids a null for "no rows".
 - An entity changed outside a transaction is not written by itself; `save` merges it.
 - Interceptors run in the order given by `.order(...)`.
+
+## Phase 6: second provider with fallback; streaming (started 2026-12-28)
+
+### Step 1: the provider interface, with no behavior change
+
+**Decisions**
+- `ChatProvider` is the interface the controller depends on: `name()` and `chat(message)`.
+  `ClaudeClient` implements it. Every failure leaves a provider as a `ProviderException`, so
+  the error mapping stays in one place and does not know which provider failed.
+- The provider name comes from the bean (`provider.name()`), not from a constant on the
+  Claude class. The usage log stores it with each row.
+- The interface is only as large as today's code needs. The text consumer for streaming and
+  the `provider` field in the response would both change behavior, so they wait for their
+  own steps.
+- Nothing visible changes: same requests, same responses, same usage rows, same 157 tests.
+
+**Learned**
+- Spring injects by type. A constructor that asks for an interface gets the one bean that
+  implements it; with two such beans the application does not start until one is chosen
+  (`@Primary`, `@Qualifier`) or the constructor asks for a `List` of them.
+- `@MockitoBean ClaudeClient` still satisfies the controller, because the mock is a
+  `ClaudeClient` and therefore a `ChatProvider`. A mock answers null for every method that
+  is not stubbed, including `name()`, so the tests stub it.

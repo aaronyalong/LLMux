@@ -59,6 +59,8 @@ class RedisDownAllowTests {
 
 	@BeforeEach
 	void createAProjectWithAKey() {
+		// A mock answers null for everything, including its own name, unless told otherwise.
+		given(claude.name()).willReturn("claude");
 		key = apiKeys.issue(projects.save(new Project("alfred"))).key();
 		given(claude.chat(anyString()))
 			.willReturn(new ChatResponse("Hi", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));

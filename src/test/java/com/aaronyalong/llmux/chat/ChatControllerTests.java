@@ -63,6 +63,8 @@ class ChatControllerTests {
 
 	@BeforeEach
 	void knowOneKey() {
+		// A mock answers null for everything, including its own name, unless told otherwise.
+		given(claude.name()).willReturn("claude");
 		apiKey = mock(ApiKey.class);
 		given(apiKey.getProject()).willReturn(alfred);
 		given(apiKeys.findActive(KEY)).willReturn(Optional.of(apiKey));

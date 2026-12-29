@@ -66,6 +66,8 @@ class ChatUsageLogTests {
 
 	@BeforeEach
 	void createAProjectWithAKey() {
+		// A mock answers null for everything, including its own name, unless told otherwise.
+		given(claude.name()).willReturn("claude");
 		alfred = projects.save(new Project("alfred"));
 		IssuedApiKey issued = apiKeys.issue(alfred);
 		alfredKeyId = issued.id();
