@@ -40,8 +40,9 @@ pull the configured model (`ollama pull qwen3.5:9b`). To run without it, set
 `llmux.providers=claude`.
 
 `./mvnw test` runs the tests. They start their own PostgreSQL and Redis in Docker and
-never call the real Claude API or a real Ollama. They do not read `.env`, and they do
-not use an `ANTHROPIC_API_KEY` from your shell.
+never call the real Claude API or a real Ollama. They do not read `.env`, and settings
+exported in your shell (`ANTHROPIC_API_KEY`, `SERVER_PORT`, `LLMUX_...`, `SPRING_...`)
+are kept out of the tests that Maven runs.
 
 Every push and pull request also runs them on GitHub Actions, on Java 21, and builds
 the Docker image and starts it once (`.github/workflows/ci.yml`). The workflow uses no

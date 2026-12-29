@@ -626,3 +626,32 @@ throwaway secrets)
   `LLMUX_ADMIN_TOKEN` in the environment sets `llmux.admin.token`, and no file can
   override it. `ANTHROPIC_API_KEY` maps to no property by name; it only gets in where a
   file says `${ANTHROPIC_API_KEY:}`, and that line a file can replace.
+
+### Step 2c: Surefire keeps exported settings out of the test JVM
+
+**Decisions** (2026-12-28; closes the point step 2b left open)
+- I export `.env` into my shell (`set -a; source .env`), so the variables are real
+  environment variables when `./mvnw test` runs. `pom.xml` now configures Surefire's
+  `excludedEnvironmentVariables` with `ANTHROPIC_API_KEY`, `SERVER_PORT`, every `LLMUX_`
+  name the repository mentions and the common `SPRING_` ones.
+- Surefire compares exact names; it has no patterns. The pattern (`LLMUX_*`, `SPRING_*`,
+  `SERVER_PORT`, `ANTHROPIC_API_KEY`) is kept by a test in `OutsideConfigurationTests`:
+  it fails when such a variable still reaches the test JVM, names it, and says to add it
+  to the list.
+- That test only applies when Surefire started the JVM, which a system property set in
+  the same configuration tells it. Tests started from the editor do not go through
+  Surefire; for them the `.env` file and the Claude key are still kept out (step 2b), and
+  other exported variables are not.
+
+**Checked** (repeatable: export the variables, then `./mvnw test`)
+- With throwaway values exported for `LLMUX_ADMIN_TOKEN`, `LLMUX_DB_PASSWORD`,
+  `LLMUX_DB_URL`, `LLMUX_PROVIDERS`, `SERVER_PORT` and `SPRING_PROFILES_ACTIVE`: 303 tests
+  pass, as with nothing exported.
+- With two variables that are not on the list exported: the new test fails and names both.
+
+**Learned**
+- Surefire runs the tests in a JVM it starts itself ("forks"), and builds that JVM's
+  environment. That is why it can leave variables out, and why nothing in the test code
+  could: a running JVM cannot remove a variable from its own environment.
+- Spring Boot's parent pom already manages Surefire and its version. A `<plugin>` block
+  with only `<configuration>` adjusts it without adding anything.

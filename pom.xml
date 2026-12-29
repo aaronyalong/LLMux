@@ -97,6 +97,51 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
+			<!-- Surefire runs the tests, in a JVM of their own. Spring Boot's parent already
+				brings the plugin and its version; this only configures it. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!-- Variables that are left out of the test JVM's environment, so that settings
+						exported in a developer's shell (for example with "set -a; source .env")
+						cannot change what a test does. Spring would turn any of these into a
+						property, and an environment variable outranks every properties file.
+
+						Surefire compares exact names and has no patterns. The pattern is kept by
+						OutsideConfigurationTests: it fails when a variable named LLMUX_*, SPRING_*,
+						SERVER_PORT or ANTHROPIC_API_KEY still reaches the tests, and names it. The
+						fix is then one more line here. -->
+					<excludedEnvironmentVariables>
+						<excludedEnvironmentVariable>ANTHROPIC_API_KEY</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SERVER_PORT</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_ADMIN_TOKEN</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_CLAUDE_BASE_URL</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_DB_PASSWORD</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_DB_URL</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_DB_USER</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_OLLAMA_BASE_URL</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_PROVIDERS</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_REDIS_HOST</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_REDIS_PORT</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_APPLICATION_JSON</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_CONFIG_ADDITIONAL_LOCATION</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_CONFIG_IMPORT</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_CONFIG_LOCATION</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_DATASOURCE_PASSWORD</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_DATASOURCE_URL</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_DATASOURCE_USERNAME</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_DATA_REDIS_HOST</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_DATA_REDIS_PORT</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>SPRING_PROFILES_ACTIVE</excludedEnvironmentVariable>
+					</excludedEnvironmentVariables>
+					<systemPropertyVariables>
+						<!-- Tells that test it was started with the list above, and not from an
+							editor, which starts tests without Surefire. -->
+						<tests.environment.stripped>true</tests.environment.stripped>
+					</systemPropertyVariables>
+				</configuration>
+			</plugin>
 		</plugins>
 	</build>
 

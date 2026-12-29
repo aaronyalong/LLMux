@@ -1,6 +1,7 @@
 package com.aaronyalong.llmux;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.util.List;
@@ -14,9 +15,9 @@ import org.springframework.core.io.ClassPathResource;
 
 /**
  * Tests must give the same result on every machine, so they do not read a developer's
- * .env file, and they do not take the provider key from a developer's shell. These tests
- * say something on a machine that has those. On one that has neither, such as CI, they
- * pass without proving much.
+ * .env file, and they do not take settings from the variables exported in a developer's
+ * shell. These tests say something on a machine that has those. On one that has neither,
+ * such as CI, they pass without proving much.
  *
  * <p>No application is started. The runner loads the configuration files the way Spring
  * Boot does at startup, and nothing else.
@@ -41,6 +42,21 @@ class OutsideConfigurationTests {
 	void theClaudeKeyIsEmptyWhateverTheShellHolds() {
 		configurationOnly.run(
 				context -> assertThat(context.getEnvironment().getProperty("llmux.claude.api-key")).isEmpty());
+	}
+
+	@Test
+	void noSettingExportedInAShellReachesTheTests() {
+		// pom.xml tells Surefire which variables to leave out of this JVM's environment, by
+		// exact name. This test keeps that list complete. An editor starts tests without
+		// Surefire, so there the variables are all still present and the test does not apply.
+		assumeTrue(Boolean.getBoolean("tests.environment.stripped"), "not started by Maven");
+
+		assertThat(System.getenv().keySet())
+			.filteredOn(name -> name.startsWith("LLMUX_") || name.startsWith("SPRING_")
+					|| name.equals("SERVER_PORT") || name.equals("ANTHROPIC_API_KEY"))
+			.as("variables exported in this shell that Spring would read as settings. Add each to "
+					+ "<excludedEnvironmentVariables> in pom.xml")
+			.isEmpty();
 	}
 
 	@Test
