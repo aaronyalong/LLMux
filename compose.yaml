@@ -1,0 +1,23 @@
+# Development database only. Start it with: docker compose up -d
+# The password is read from .env (ignored by git); see .env.example.
+services:
+  postgres:
+    # Keep the version in step with TestcontainersConfiguration.
+    image: postgres:18
+    environment:
+      POSTGRES_DB: llmux
+      POSTGRES_USER: llmux
+      POSTGRES_PASSWORD: ${LLMUX_DB_PASSWORD:?Set LLMUX_DB_PASSWORD in .env}
+    ports:
+      # Host port 5434: 5432 and 5433 are used by other projects on this machine.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U llmux -d llmux"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

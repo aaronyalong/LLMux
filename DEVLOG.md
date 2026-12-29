@@ -55,3 +55,33 @@ returns `{reply, model, stopReason, usage}`. Settings come from `llmux.claude.*`
 - `MockRestServiceServer` swaps the HTTP engine under a `RestClient`, so client tests need
   neither a network nor a Spring context. `@MockitoBean` replaces a bean in a slice test.
 - The JDK client sends request bodies with chunked transfer encoding over HTTP/1.1.
+
+## Phase 3: PostgreSQL with JPA and Flyway (started 2026-12-28)
+
+### Step 1: projects table, end to end
+
+**Done:** PostgreSQL connection settings, Flyway migration `V1__create_projects.sql`, the
+`Project` entity and `ProjectRepository`, a `compose.yaml` for the development database, and
+tests that run against a real PostgreSQL 18 through Testcontainers.
+
+**Decisions**
+- Flyway owns the schema. Hibernate runs with `ddl-auto=validate`: it never changes tables and
+  refuses to start when an entity and the schema disagree.
+- Testcontainers moved forward from Phase 7, so migrations are tested on the production engine.
+  `testcontainers-junit-jupiter` was not needed: the container is a Spring bean.
+- Development database on host port 5434, because 5432 and 5433 are taken on this machine.
+  Its password lives only in the ignored `.env`, which both docker compose and Spring read.
+- `projects.id` is a bigint identity column, not a UUID: the usage log will reference it on
+  every request, and nothing outside the gateway needs to guess or merge ids.
+- `spring.jpa.open-in-view=false`, so database work ends before the response is written.
+
+**Learned**
+- A migration is plain SQL named `V<number>__<description>.sql`; Flyway records each one in
+  `flyway_schema_history` and never runs it twice. Never edit one that has been applied.
+- A Spring Data repository is an interface. `findByName` has no body; the query comes from
+  the method name.
+- An entity is a class with a no-argument constructor, not a record.
+- `@DataJpaTest` starts only the persistence layer and rolls each test back.
+  `@ServiceConnection` hands the container's URL, user and password to Spring.
+- Hibernate delays SQL until a flush, so a constraint violation only appears at
+  `saveAndFlush`, not at `save`.
