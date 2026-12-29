@@ -24,6 +24,7 @@ import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -67,7 +68,7 @@ class RateLimitTests {
 		alfred = projects.save(new Project("alfred"));
 		alfredKey = apiKeys.issue(alfred).key();
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(1, 2)));
 	}
 
 	@AfterEach

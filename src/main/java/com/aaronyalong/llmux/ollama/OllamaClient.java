@@ -11,6 +11,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 import com.aaronyalong.llmux.ollama.OllamaApi.ChatRequest;
@@ -46,7 +47,8 @@ public class OllamaClient implements ChatProvider {
 
 	@Override
 	public ChatResponse chat(String message) {
-		ChatRequest request = new ChatRequest(props.model(), List.of(new Message("user", message)), false);
+		ChatRequest request = new ChatRequest(props.model(), List.of(new Message("user", message)), false,
+				props.think());
 
 		ChatResult result;
 		try {
@@ -84,7 +86,19 @@ public class OllamaClient implements ChatProvider {
 		String model = (result.model() != null) ? result.model() : props.model();
 		ChatResponse.Usage usage = new ChatResponse.Usage(orZero(result.promptEvalCount()),
 				orZero(result.evalCount()));
-		return new ChatResponse(result.message().content(), NAME, model, result.doneReason(), usage);
+		return new ChatResponse(result.message().content(), NAME, model, stopReasonOf(result.doneReason()), usage);
+	}
+
+	/** Ollama's words for why it stopped ({@code done_reason}), in the gateway's. */
+	static StopReason stopReasonOf(String doneReason) {
+		return switch (doneReason) {
+			case "stop" -> StopReason.END_TURN;
+			case "length" -> StopReason.MAX_TOKENS;
+			case null, default -> {
+				log.warn("Ollama stopped for a reason the gateway has no word for: {}", doneReason);
+				yield StopReason.OTHER;
+			}
+		};
 	}
 
 	private static long orZero(Long count) {

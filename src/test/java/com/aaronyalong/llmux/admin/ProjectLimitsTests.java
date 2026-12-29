@@ -23,6 +23,7 @@ import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -63,7 +64,7 @@ class ProjectLimitsTests {
 		alfredKey = apiKeys.issue(alfred).key();
 		// 1000 input and 300 output tokens on claude-opus-5-6 cost one cent.
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1000, 300)));
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(1000, 300)));
 	}
 
 	@AfterEach

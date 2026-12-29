@@ -46,7 +46,7 @@ first one answers unless it fails. A caller cannot choose a provider. The reply 
 who answered:
 
 ```json
-{"reply": "...", "provider": "ollama", "model": "qwen3.5:9b", "stopReason": "stop",
+{"reply": "...", "provider": "ollama", "model": "qwen3.5:9b", "stopReason": "end_turn",
  "usage": {"inputTokens": 11, "outputTokens": 18}}
 ```
 
@@ -63,8 +63,17 @@ The gateway falls back when the provider is the problem, not when the request is
 - A refused request is never sent to another model, because that would route around the
   refusal.
 - When every provider fails, the caller gets the error of the first one.
-- `stopReason` is the provider's own word: Claude says `end_turn` or `max_tokens` where
-  Ollama says `stop` or `length`.
+
+`stopReason` uses the same words whichever provider answered:
+
+| `stopReason` | Meaning | Claude's word | Ollama's word |
+|---|---|---|---|
+| `end_turn` | The model finished its answer. | `end_turn`, `stop_sequence` | `stop` |
+| `max_tokens` | The answer was cut off at a length limit. | `max_tokens`, `model_context_window_exceeded` | `length` |
+| `other` | Any other reason. The provider's word is in the gateway's log. | anything else | anything else |
+
+A refusal is not a stop reason here. It is an error: `422` with the code
+`provider_refused`.
 
 | Setting | Default | Property |
 |---|---|---|
@@ -72,7 +81,12 @@ The gateway falls back when the provider is the problem, not when the request is
 | Waits before each retry | 0.5 s, then 1 s | `llmux.retry-delays` |
 | Ollama address | `http://localhost:11434` | `llmux.ollama.base-url` |
 | Ollama model | `qwen3.5:9b` | `llmux.ollama.model` |
+| Ollama model reasons before answering | `false` | `llmux.ollama.think` |
 | Providers that cost nothing | `ollama` | `llmux.pricing.free-providers` |
+
+`llmux.ollama.think=true` makes the local model reason before it answers, which takes
+longer. The reasoning is not part of the reply. Only a model that supports thinking
+accepts `true`; with any other model Ollama rejects every request with a `400`.
 
 ## Limits and budgets
 

@@ -407,3 +407,29 @@ prompt "Reply with the single word: ready")
 - The editor's Java extension also compiles into `target/`. A Maven run that overlaps
   with it can pick up half-built classes ("Unresolved compilation problem"); running again
   fixes it.
+
+### Step 2b: thinking off for Ollama, and one stopReason vocabulary
+
+**Decisions** (2026-12-28; step 2 had left both open)
+- `llmux.ollama.think`, default `false`, is sent as the `think` field of every Ollama
+  request. It is sent even when false, because a model that can think does so unless told
+  not to.
+- `stopReason` is an enum, `StopReason`, with three values: `end_turn`, `max_tokens` and
+  `other`. Each provider class translates its own words. The first two are the words the
+  gateway has returned since Phase 2, so callers that check them need no change.
+- A word with no translation becomes `other`, and the provider's word goes to the log as a
+  warning. A missing stop reason is `other` too.
+- Claude's `stop_sequence` maps to `end_turn` and `model_context_window_exceeded` to
+  `max_tokens`. A refusal stays an error (422), not a stop reason.
+- `think=true` with a model that cannot think is not caught at startup. Ollama answers 400
+  to every request, and the caller sees it as a rejected request.
+
+**Observed once by hand, not measured** (2026-12-28, Ollama 0.40.19)
+- `qwen3.5:9b` with `"think": false`: the reply "ready", no `thinking` field, `eval_count` 2.
+- `llama3.2`, which cannot think: `"think": false` is accepted; `"think": true` is a 400
+  with `"llama3.2:latest" does not support thinking`.
+
+**Learned**
+- An enum with `@JsonValue` on a method is written to JSON as that method's result, not as
+  the constant's name.
+- `case null, default ->` lets a `switch` on a `String` handle null without a separate check.

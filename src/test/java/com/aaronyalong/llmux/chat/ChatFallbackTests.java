@@ -162,19 +162,22 @@ class ChatFallbackTests {
 		claudeApi.replyWith(529, CLAUDE_OVERLOADED).replyWith(529, CLAUDE_OVERLOADED).replyWith(529, CLAUDE_OVERLOADED);
 		ollama.replyWith(200, OLLAMA_ANSWER);
 
-		// The caller can see who answered: provider and model are Ollama's.
+		// The caller can see who answered: provider and model are Ollama's. The stop reason
+		// is in the same words as Claude's, although Ollama said "stop".
 		assertThat(postChat()).hasStatusOk().bodyJson().isStrictlyEqualTo("""
 				{"reply": "Hi from Ollama",
 				 "provider": "ollama",
 				 "model": "qwen3.5:9b",
-				 "stopReason": "stop",
+				 "stopReason": "end_turn",
 				 "usage": {"inputTokens": 11, "outputTokens": 18}}
 				""");
 
 		assertThat(claudeApi.requestCount()).isEqualTo(3);
 		assertThat(ollama.requests()).singleElement().satisfies(request -> {
 			assertThat(request.path()).isEqualTo("/api/chat");
-			assertThat(request.body()).contains("\"model\":\"qwen3.5:9b\"").contains("\"content\":\"Hello\"");
+			assertThat(request.body()).contains("\"model\":\"qwen3.5:9b\"")
+				.contains("\"think\":false")
+				.contains("\"content\":\"Hello\"");
 		});
 		// The call is logged with its tokens, and costs nothing.
 		assertThat(usageRecords.findAll()).singleElement().satisfies(row -> {

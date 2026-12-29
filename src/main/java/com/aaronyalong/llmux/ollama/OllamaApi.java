@@ -16,13 +16,14 @@ final class OllamaApi {
 
 	/**
 	 * @param stream sent as false every time: Ollama streams unless told not to
+	 * @param think sent every time, because a model that can think does so unless told not to
 	 */
-	record ChatRequest(String model, List<Message> messages, boolean stream) {
+	record ChatRequest(String model, List<Message> messages, boolean stream, boolean think) {
 	}
 
 	/**
-	 * A thinking model puts its reasoning in a separate {@code thinking} field, which is
-	 * not read here, so {@code content} is the answer alone.
+	 * When thinking is on, the reasoning comes in a separate {@code thinking} field, which
+	 * is not read here, so {@code content} is the answer alone.
 	 */
 	record Message(String role, String content) {
 	}

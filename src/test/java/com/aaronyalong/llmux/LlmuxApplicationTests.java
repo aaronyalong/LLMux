@@ -51,6 +51,7 @@ class LlmuxApplicationTests {
 	@Test
 	void bindsTheOllamaSettings() {
 		assertThat(ollamaProperties.model()).isEqualTo("qwen3.5:9b");
+		assertThat(ollamaProperties.think()).isFalse();
 		assertThat(ollamaProperties.connectTimeout()).isEqualTo(Duration.ofSeconds(2));
 	}
 

@@ -14,6 +14,9 @@ import org.springframework.validation.annotation.Validated;
  * this machine and takes no API key.
  *
  * @param model a model that has already been pulled ({@code ollama pull <model>})
+ * @param think whether the model reasons before it answers. Off by default: a local
+ * model answers much sooner without it. Only a model that supports thinking accepts
+ * {@code true}; Ollama answers 400 otherwise. Every model accepts {@code false}.
  * @param connectTimeout short, because a local server either accepts at once or is not running
  * @param readTimeout long, because the first call after a pause also loads the model into memory
  */
@@ -22,6 +25,7 @@ import org.springframework.validation.annotation.Validated;
 public record OllamaProperties(
 		@DefaultValue("http://localhost:11434") @NotBlank String baseUrl,
 		@DefaultValue("qwen3.5:9b") @NotBlank String model,
+		@DefaultValue("false") boolean think,
 		@DefaultValue("2s") @NotNull Duration connectTimeout,
 		@DefaultValue("5m") @NotNull Duration readTimeout) {
 }

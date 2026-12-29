@@ -25,6 +25,7 @@ import org.springframework.web.client.RestClient;
 
 import com.aaronyalong.llmux.FakeHttpServer;
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 
@@ -67,8 +68,9 @@ class OllamaClientTests {
 		client = new OllamaClient(builder, properties("http://ollama.test", Duration.ofSeconds(1)));
 	}
 
+	/** Thinking off, as in the default configuration. */
 	private static OllamaProperties properties(String baseUrl, Duration readTimeout) {
-		return new OllamaProperties(baseUrl, "qwen3.5:9b", Duration.ofSeconds(1), readTimeout);
+		return new OllamaProperties(baseUrl, "qwen3.5:9b", false, Duration.ofSeconds(1), readTimeout);
 	}
 
 	private void assertFailsWith(Kind expected) {
@@ -88,16 +90,53 @@ class OllamaClientTests {
 			.andExpect(content().json("""
 					{"model": "qwen3.5:9b",
 					 "messages": [{"role": "user", "content": "Hello"}],
-					 "stream": false}
+					 "stream": false,
+					 "think": false}
 					""", JsonCompareMode.STRICT))
 			.andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
 
 		ChatResponse response = client.chat("Hello");
 
-		// The answer only: the model's thinking is not part of the reply.
+		// The answer only: a thinking field, if the model sends one, is not part of the reply.
+		// Ollama's "stop" has become the gateway's "end_turn".
 		assertThat(response)
-			.isEqualTo(new ChatResponse("Hi there", "ollama", "qwen3.5:9b", "stop", new ChatResponse.Usage(11, 18)));
+			.isEqualTo(new ChatResponse("Hi there", "ollama", "qwen3.5:9b", StopReason.END_TURN, new ChatResponse.Usage(11, 18)));
 		server.verify();
+	}
+
+	@Test
+	void asksForThinkingWhenItIsSwitchedOn() {
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer thinkingServer = MockRestServiceServer.bindTo(builder).build();
+		OllamaClient thinking = new OllamaClient(builder, new OllamaProperties("http://ollama.test", "qwen3.5:9b",
+				true, Duration.ofSeconds(1), Duration.ofSeconds(1)));
+		thinkingServer.expect(requestTo(CHAT_URL))
+			.andExpect(content().json("""
+					{"model": "qwen3.5:9b",
+					 "messages": [{"role": "user", "content": "Hello"}],
+					 "stream": false,
+					 "think": true}
+					""", JsonCompareMode.STRICT))
+			.andRespond(withSuccess(ANSWER, MediaType.APPLICATION_JSON));
+
+		assertThat(thinking.chat("Hello").reply()).isEqualTo("Hi there");
+		thinkingServer.verify();
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "stop, END_TURN", "length, MAX_TOKENS", "load, OTHER", "something_new, OTHER" })
+	void translatesTheStopReason(String doneReason, StopReason expected) {
+		server.expect(requestTo(CHAT_URL)).andRespond(withSuccess("""
+				{"model": "qwen3.5:9b", "message": {"role": "assistant", "content": "Hi"},
+				 "done": true, "done_reason": "%s"}
+				""".formatted(doneReason), MediaType.APPLICATION_JSON));
+
+		assertThat(client.chat("Hello").stopReason()).isEqualTo(expected);
+	}
+
+	@Test
+	void aMissingStopReasonIsOther() {
+		assertThat(OllamaClient.stopReasonOf(null)).isEqualTo(StopReason.OTHER);
 	}
 
 	@Test
@@ -109,7 +148,7 @@ class OllamaClientTests {
 		ChatResponse response = client.chat("Hello");
 
 		assertThat(response.usage()).isEqualTo(new ChatResponse.Usage(0, 0));
-		assertThat(response.stopReason()).isEqualTo("length");
+		assertThat(response.stopReason()).isEqualTo(StopReason.MAX_TOKENS);
 		// Without a model in the answer, the configured one is reported.
 		assertThat(response.model()).isEqualTo("qwen3.5:9b");
 	}
@@ -203,7 +242,9 @@ class OllamaClientTests {
 			assertThat(ollama.requests()).singleElement().satisfies(request -> {
 				assertThat(request.method()).isEqualTo("POST");
 				assertThat(request.path()).isEqualTo("/api/chat");
-				assertThat(request.body()).contains("\"stream\":false").contains("\"content\":\"Hello\"");
+				assertThat(request.body()).contains("\"stream\":false")
+					.contains("\"think\":false")
+					.contains("\"content\":\"Hello\"");
 			});
 		}
 	}

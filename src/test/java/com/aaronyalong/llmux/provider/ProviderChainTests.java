@@ -18,6 +18,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 
@@ -71,7 +72,7 @@ class ProviderChainTests {
 				thrown.add(failure);
 				throw failure;
 			}
-			return new ChatResponse("reply to " + message, name, name + "-model", "stop",
+			return new ChatResponse("reply to " + message, name, name + "-model", StopReason.END_TURN,
 					new ChatResponse.Usage(1, 2));
 		}
 

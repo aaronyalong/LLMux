@@ -121,7 +121,7 @@ class ChatControllerTests {
 	@Test
 	void acceptsTheSchemeInAnyCase() {
 		given(providers.chat("Hello"))
-			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(12, 34)));
 
 		assertThat(postChat("""
 				{"message": "Hello"}
@@ -131,7 +131,7 @@ class ChatControllerTests {
 	@Test
 	void returnsTheReply() {
 		given(providers.chat("Hello"))
-			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+			.willReturn(new ChatResponse("Hi there", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(12, 34)));
 
 		MvcTestResult result = postChat("""
 				{"message": "Hello"}
@@ -147,6 +147,17 @@ class ChatControllerTests {
 		// One usage record, for the key the caller sent.
 		then(usage).should()
 			.record(same(apiKey), eq("claude"), eq("claude-opus-5-6"), eq(12L), eq(34L), any(Duration.class));
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "END_TURN, end_turn", "MAX_TOKENS, max_tokens", "OTHER, other" })
+	void writesTheStopReasonInLowerCase(StopReason stopReason, String inJson) {
+		given(providers.chat("Hello")).willReturn(
+				new ChatResponse("Hi", "ollama", "qwen3.5:9b", stopReason, new ChatResponse.Usage(1, 2)));
+
+		assertThat(postChat("""
+				{"message": "Hello"}
+				""")).hasStatusOk().bodyJson().extractingPath("$.stopReason").isEqualTo(inJson);
 	}
 
 	@Test

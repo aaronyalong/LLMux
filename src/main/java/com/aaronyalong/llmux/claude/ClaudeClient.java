@@ -12,6 +12,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.claude.ClaudeApi.ContentBlock;
 import com.aaronyalong.llmux.claude.ClaudeApi.ErrorResponse;
 import com.aaronyalong.llmux.claude.ClaudeApi.Message;
@@ -105,7 +106,23 @@ public class ClaudeClient implements ChatProvider {
 		ChatResponse.Usage usage = (response.usage() != null)
 				? new ChatResponse.Usage(response.usage().inputTokens(), response.usage().outputTokens())
 				: new ChatResponse.Usage(0, 0);
-		return new ChatResponse(reply, NAME, response.model(), response.stopReason(), usage);
+		return new ChatResponse(reply, NAME, response.model(), stopReasonOf(response.stopReason()), usage);
+	}
+
+	/**
+	 * Claude's words for why it stopped, in the gateway's. "refusal" never gets here: it
+	 * is turned into an error before this is called.
+	 */
+	static StopReason stopReasonOf(String claudeStopReason) {
+		return switch (claudeStopReason) {
+			case "end_turn", "stop_sequence" -> StopReason.END_TURN;
+			// The second one means the model's whole context window filled up: also cut off.
+			case "max_tokens", "model_context_window_exceeded" -> StopReason.MAX_TOKENS;
+			case null, default -> {
+				log.warn("Claude stopped for a reason the gateway has no word for: {}", claudeStopReason);
+				yield StopReason.OTHER;
+			}
+		};
 	}
 
 	private ProviderException fromErrorResponse(RestClientResponseException ex) {

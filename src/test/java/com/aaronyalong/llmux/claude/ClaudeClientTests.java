@@ -25,6 +25,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
 
@@ -87,8 +88,26 @@ class ClaudeClientTests {
 		ChatResponse response = client.chat("Hello");
 
 		assertThat(response)
-			.isEqualTo(new ChatResponse("Hi there", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(12, 34)));
+			.isEqualTo(new ChatResponse("Hi there", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(12, 34)));
 		server.verify();
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "end_turn, END_TURN", "stop_sequence, END_TURN", "max_tokens, MAX_TOKENS",
+			"model_context_window_exceeded, MAX_TOKENS", "pause_turn, OTHER", "tool_use, OTHER",
+			"something_new, OTHER" })
+	void translatesTheStopReason(String claudeStopReason, StopReason expected) {
+		server.expect(requestTo(MESSAGES_URL)).andRespond(withSuccess("""
+				{"model": "claude-opus-5-6", "content": [{"type": "text", "text": "Hi"}],
+				 "stop_reason": "%s", "usage": {"input_tokens": 1, "output_tokens": 2}}
+				""".formatted(claudeStopReason), MediaType.APPLICATION_JSON));
+
+		assertThat(client.chat("Hello").stopReason()).isEqualTo(expected);
+	}
+
+	@Test
+	void aMissingStopReasonIsOther() {
+		assertThat(ClaudeClient.stopReasonOf(null)).isEqualTo(StopReason.OTHER);
 	}
 
 	@ParameterizedTest

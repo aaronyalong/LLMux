@@ -98,7 +98,7 @@ class ChatUsageLogTests {
 	void anAnsweredCallWritesOneRow() {
 		given(providers.chat("Hello")).willAnswer(call -> {
 			Thread.sleep(60);
-			return new ChatResponse("Hi there", "claude", "claude-opus-5-5", "end_turn", new ChatResponse.Usage(12, 34));
+			return new ChatResponse("Hi there", "claude", "claude-opus-5-5", StopReason.END_TURN, new ChatResponse.Usage(12, 34));
 		});
 
 		assertThat(postChat(alfredKey, """
@@ -123,7 +123,7 @@ class ChatUsageLogTests {
 	void aCallIsLoggedForTheKeyThatMadeIt() {
 		IssuedApiKey second = apiKeys.issue(alfred);
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(1, 2)));
 
 		postChat(second.key(), """
 				{"message": "Hello"}
@@ -139,7 +139,7 @@ class ChatUsageLogTests {
 		Project logbook = projects.save(new Project("logbook"));
 		String logbookKey = apiKeys.issue(logbook).key();
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(1, 2)));
 
 		postChat(logbookKey, """
 				{"message": "Hello"}
@@ -151,7 +151,7 @@ class ChatUsageLogTests {
 	@Test
 	void everyAnsweredCallGetsItsOwnRow() {
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", "end_turn", new ChatResponse.Usage(1, 2)));
+			.willReturn(new ChatResponse("Hi", "claude", "claude-opus-5-6", StopReason.END_TURN, new ChatResponse.Usage(1, 2)));
 
 		postChat(alfredKey, """
 				{"message": "One"}

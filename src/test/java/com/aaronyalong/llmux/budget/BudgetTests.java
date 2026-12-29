@@ -27,6 +27,7 @@ import com.aaronyalong.llmux.TestcontainersConfiguration;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.chat.ChatResponse;
+import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -76,7 +77,7 @@ class BudgetTests {
 
 	private void aProviderAnswersWithModel(String model) {
 		given(providers.chat(anyString()))
-			.willReturn(new ChatResponse("Hi", "claude", model, "end_turn", new ChatResponse.Usage(1000, 300)));
+			.willReturn(new ChatResponse("Hi", "claude", model, StopReason.END_TURN, new ChatResponse.Usage(1000, 300)));
 	}
 
 	private MvcTestResult chat(String key) {
