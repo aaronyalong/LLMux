@@ -1,0 +1,218 @@
+{
+ "scenario": "limiter-burst",
+ "config": {
+  "requestsAtOnce": 50,
+  "bucket": 10
+ },
+ "testRunDurationMs": 43.399687,
+ "metrics": {
+  "http_req_duration{expected_response:true}": {
+   "values": {
+    "min": 0.174238,
+    "med": 32.517449,
+    "avg": 22.650715199999997,
+    "p(90)": 34.6187374,
+    "p(95)": 34.901103,
+    "p(99)": 35.1270854,
+    "max": 35.183581,
+    "count": 15
+   },
+   "type": "trend",
+   "contains": "time"
+  },
+  "http_req_receiving": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "p(99)": 0.36415914,
+    "max": 0.366621,
+    "count": 55,
+    "min": 0.024276,
+    "med": 0.125927,
+    "avg": 0.1182409090909091,
+    "p(90)": 0.1741262,
+    "p(95)": 0.18782000000000001
+   }
+  },
+  "burst_allowed": {
+   "type": "counter",
+   "contains": "default",
+   "values": {
+    "count": 10,
+    "rate": 230.41640830266817
+   }
+  },
+  "http_req_connecting": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "p(99)": 0.4023371,
+    "max": 0.409781,
+    "count": 55,
+    "min": 0,
+    "med": 0.12716,
+    "avg": 0.1555720909090909,
+    "p(90)": 0.30187220000000003,
+    "p(95)": 0.3532586999999999
+   }
+  },
+  "burst_limited_without_retry_after": {
+   "contains": "default",
+   "values": {
+    "count": 0,
+    "rate": 0
+   },
+   "type": "counter"
+  },
+  "iterations": {
+   "type": "counter",
+   "contains": "default",
+   "values": {
+    "count": 50,
+    "rate": 1152.082041513341
+   }
+  },
+  "http_req_duration": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "p(99)": 34.965669399999996,
+    "max": 35.183581,
+    "count": 55,
+    "min": 0.174238,
+    "med": 24.820651,
+    "avg": 23.908450109090914,
+    "p(90)": 33.0915868,
+    "p(95)": 34.2476684
+   }
+  },
+  "http_req_tls_handshaking": {
+   "contains": "time",
+   "values": {
+    "med": 0,
+    "avg": 0,
+    "p(90)": 0,
+    "p(95)": 0,
+    "p(99)": 0,
+    "max": 0,
+    "count": 55,
+    "min": 0
+   },
+   "type": "trend"
+  },
+  "http_req_waiting": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "count": 55,
+    "min": 0.131698,
+    "med": 24.59678,
+    "avg": 23.70533221818182,
+    "p(90)": 32.9933556,
+    "p(95)": 34.1221211,
+    "p(99)": 34.875884580000005,
+    "max": 35.149056
+   }
+  },
+  "data_received": {
+   "type": "counter",
+   "contains": "data",
+   "values": {
+    "count": 23448,
+    "rate": 540280.3941880964
+   }
+  },
+  "iteration_duration": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "p(99)": 35.206443750000005,
+    "max": 35.311953,
+    "count": 50,
+    "min": 19.944998,
+    "med": 25.867218,
+    "avg": 26.475736239999996,
+    "p(90)": 33.5800086,
+    "p(95)": 34.5508085
+   }
+  },
+  "http_req_sending": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "min": 0.004468,
+    "med": 0.048511,
+    "avg": 0.08487698181818179,
+    "p(90)": 0.17751840000000005,
+    "p(95)": 0.22228009999999992,
+    "p(99)": 0.5298910000000006,
+    "max": 0.842227,
+    "count": 55
+   }
+  },
+  "burst_other": {
+   "type": "counter",
+   "contains": "default",
+   "values": {
+    "count": 0,
+    "rate": 0
+   }
+  },
+  "fake_requests": {
+   "type": "gauge",
+   "contains": "default",
+   "values": {
+    "value": 10,
+    "min": 10,
+    "max": 10
+   }
+  },
+  "http_req_blocked": {
+   "type": "trend",
+   "contains": "time",
+   "values": {
+    "p(95)": 0.4037758999999999,
+    "p(99)": 0.5474796200000003,
+    "max": 0.687284,
+    "count": 55,
+    "min": 0.002114,
+    "med": 0.14878,
+    "avg": 0.19064187272727273,
+    "p(90)": 0.34910920000000006
+   }
+  },
+  "http_reqs": {
+   "type": "counter",
+   "contains": "default",
+   "values": {
+    "count": 55,
+    "rate": 1267.290245664675
+   }
+  },
+  "http_req_failed": {
+   "type": "rate",
+   "contains": "default",
+   "values": {
+    "rate": 0.7272727272727273,
+    "passes": 40,
+    "fails": 15
+   }
+  },
+  "data_sent": {
+   "type": "counter",
+   "contains": "data",
+   "values": {
+    "rate": 271753.11195216683,
+    "count": 11794
+   }
+  },
+  "burst_limited": {
+   "type": "counter",
+   "contains": "default",
+   "values": {
+    "count": 40,
+    "rate": 921.6656332106727
+   }
+  }
+ }
+}

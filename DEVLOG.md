@@ -996,3 +996,51 @@ with `run.sh` as it is; step 2 adds a 2,000-caller step that is.
   it protected (here: memory) needs a limit of its own.
 - Closing a JDK `HttpClient` waits for its calls. A test that holds calls open has to
   let them go in a `finally`, or a failure turns into a timeout.
+
+### Step 2: the load test again, with a 2,000-caller step
+
+**Decisions**
+- `run.sh` got one more step at the end of every run: calls in flight with 2,000
+  callers, straight to the fake provider and through the gateway. At the end, so that
+  the steps before it run as they did in earlier results.
+- `run.sh` also records the gateway's memory as the kernel counts it for the container
+  (`memory.current`, the limit, and the count of kills for going over it), next to the
+  CPU readings.
+- `report.py`: the in-flight table has a row per caller count and shows the gateway's
+  CPUs, paused share and memory. A comparison has an in-flight table too.
+- A comparison (`--before`) now writes only the comparison. Before, it also rewrote the
+  folder's summary and the README's results table, which would have put an old run's
+  numbers under "Results" when an old comparison was made again.
+- The README's comparison markers name their two folders, so it holds both
+  comparisons: the running total and virtual threads. The first one was made again with
+  the new script and gained the in-flight table (200 before and after).
+- The summaries of the two older result folders are left as the script of their day
+  wrote them.
+
+**Measured** (repeatable: `./loadtest/run.sh`; 3 runs, median; commit `92a3e6d`)
+- 300 callers, provider taking 2 seconds: 300 calls at the provider at once in every run
+  (before: 200); 150 requests a second (before: 102); p50 2,017 ms (before: 2,413).
+- 2,000 callers: 2,000 at once in every run; 816 requests a second where the provider
+  alone does 1,000; p50 2,446 ms; gateway at 1.62 CPUs and paused in 52 % of periods;
+  memory 1,021 of 1,024 MiB; not killed; no failed request.
+- Throughput with a provider that answers at once: 411 / 1,261 / 1,135 / 1,136 requests
+  a second at 1 / 4 / 16 / 64 callers, against 283 / 1,016 / 887 / 850 before. The
+  control rows rose from 5,765 / 17,669 / 24,626 / 22,704 to 7,141 / 22,842 / 33,629 /
+  32,122. Both rose by a quarter to a half, so I cannot credit virtual threads with it.
+- The rate limiter's counts are the expected ones. Its time to answer a refused request
+  went from 2.13 to 2.76 ms at p50, although the machine was faster. I do not know why.
+- Straight to the fake provider at 2,000 callers, 0, 2 and 11 of 60,000 measured
+  requests failed, with "EOF" in k6's log. My guess, not checked: the JDK's built-in
+  server, which the fake provider is, closes kept-alive connections once more than 200
+  are idle, and k6 now and then sends on one of them. Nothing failed through the gateway.
+
+**Learned**
+- A control row earns its place. Without the rows that skip the gateway I would have
+  written that virtual threads made the gateway a third faster.
+- The same machine is not the same on two occasions. The control was 10 to 15 % slower
+  in the last run than in the first and is a quarter to a half faster in this one.
+- With every caller waiting 2 seconds and then sending again, the load arrives in waves.
+  A container can be paused in half of all periods while using only 1.6 of its 2 CPUs on
+  average.
+- `memory.current` of a JVM's container says how close the container is to its limit,
+  not how much the application needs: the heap grows to its maximum and stays there.

@@ -4,11 +4,12 @@
     python3 report.py results/<date>-<commit>                       writes summary.md there
     python3 report.py results/<date>-<commit> --readme ../README.md also puts it in the README,
                                                                     between the two marker lines
-    python3 report.py results/<later> --before results/<earlier>    also writes comparison.md
-                                                                    there: the two side by side.
-                                                                    With --readme it goes in
-                                                                    the README too, between
-                                                                    its own two marker lines
+    python3 report.py results/<later> --before results/<earlier>    writes comparison.md there
+                                                                    instead: the two side by
+                                                                    side. With --readme it
+                                                                    goes in the README too,
+                                                                    between two marker lines
+                                                                    that name the two folders
 
 Every number in the tables is read from the files k6 wrote (run-1/, run-2/, ...). Nothing
 is typed in by hand. With several runs a cell shows the median of the runs, then the lowest
@@ -22,8 +23,14 @@ from pathlib import Path
 
 START = "<!-- loadtest-results:start (written by loadtest/report.py; do not edit by hand) -->"
 END = "<!-- loadtest-results:end -->"
-COMPARISON_START = "<!-- loadtest-comparison:start (written by loadtest/report.py; do not edit by hand) -->"
-COMPARISON_END = "<!-- loadtest-comparison:end -->"
+
+
+def comparison_markers(earlier, later):
+    """The two README lines a comparison goes between. They name its folders, so the
+    README can hold several comparisons and each is rewritten only by its own pair."""
+    pair = f"{earlier.name} to {later.name}"
+    return (f"<!-- loadtest-comparison:start {pair} (written by loadtest/report.py; do not edit by hand) -->",
+            f"<!-- loadtest-comparison:end {pair} -->")
 
 MEASURED = "{scenario:measure}"
 
@@ -54,6 +61,17 @@ def environment_of(results):
 def value(run, name, metric, field):
     """One number from one run, or 0 for a counter that was never written."""
     return run[name]["metrics"].get(metric, {}).get("values", {}).get(field, 0)
+
+
+def gateway_memory(run, name):
+    """What run.sh recorded of the gateway's memory during a step, or None for results
+    from before it recorded that."""
+    return run.get(name + ".cpu", {}).get("gatewayMemory")
+
+
+# The steps that measure calls in flight: the ending of their names, for results that have them.
+def in_flight_steps(runs):
+    return [ending for ending in ("", "-c2000") if all("inflight-gateway" + ending in run for run in runs)]
 
 
 def per_second(run, name):
@@ -147,19 +165,44 @@ def build(results):
                       "p50 ms, first half", "p50 ms, second half", "Failed requests, per run"], rows))
 
     delay = runs[0]["inflight-gateway"]["config"]["fakeDelayMs"]
-    callers = runs[0]["inflight-gateway"]["config"]["callers"]
-    out.append(f"**Calls in flight.** The fake provider takes {delay / 1000:g} seconds to answer and {callers} "
-               "callers wait at the same time.")
+    out.append(f"**Calls in flight.** The fake provider takes {delay / 1000:g} seconds to answer and all callers "
+               "wait at the same time. \"Paused\" is as in the table above. \"Gateway memory\" is what the kernel counted for the gateway's container "
+               "in the middle of the measured time. It includes memory the JVM took earlier in the run and has "
+               "kept.")
     rows = []
-    for name, label in (("inflight-direct", "straight to the fake provider"), ("inflight-gateway", "through the gateway")):
-        def stat(field):
-            return cell([value(run, name, "http_req_duration" + MEASURED, field) for run in runs])
+    memory_limit = None
+    for ending in in_flight_steps(runs):
+        for target, label in (("direct", "straight to the fake provider"), ("gateway", "through the gateway")):
+            name = f"inflight-{target}{ending}"
 
-        rows.append([label, cell([per_second(run, name) for run in runs]), stat("med"), stat("p(95)"),
-                     each([value(run, name, "fake_max_in_flight", "value") for run in runs]),
-                     each([value(run, name, "checks" + MEASURED, "fails") for run in runs])])
-    out.append(table(["Path", "Requests/s", "p50 ms", "p95 ms", "Most calls at the provider at once, per run",
+            def stat(field):
+                return cell([value(run, name, "http_req_duration" + MEASURED, field) for run in runs])
+
+            cpus, paused, memory = "-", "-", "-"
+            if target == "gateway":
+                used = [run[name + ".cpu"]["gateway"] for run in runs]
+                cpus = cell([c["cpuSeconds"] / c["seconds"] for c in used], 2)
+                paused = cell([100 * c["pausedPeriods"] / max(1, c["periods"]) for c in used]) + " %"
+                recorded = [gateway_memory(run, name) for run in runs]
+                if all(recorded):
+                    memory = cell([m["bytes"] / 2**20 for m in recorded])
+                    memory_limit = recorded[0]["limitBytes"] / 2**20
+                else:
+                    memory = "not recorded"
+            rows.append([number(runs[0][name]["config"]["callers"], 0), label,
+                         cell([per_second(run, name) for run in runs]), stat("med"), stat("p(95)"),
+                         each([value(run, name, "fake_max_in_flight", "value") for run in runs]), cpus, paused,
+                         memory,
+                         each([value(run, name, "checks" + MEASURED, "fails") for run in runs])])
+    out.append(table(["Callers", "Path", "Requests/s", "p50 ms", "p95 ms",
+                      "Most calls at the provider at once, per run", "Gateway CPUs", "Gateway paused",
+                      "Gateway memory, MiB",
                       "Failed requests, per run"], rows))
+    if memory_limit:
+        last = "inflight-gateway" + in_flight_steps(runs)[-1]
+        out.append(f"The gateway's container may use {number(memory_limit, 0)} MiB. Times the kernel had killed "
+                   "the gateway for going over that by the end of each run: "
+                   + each([gateway_memory(run, last)["killedForMemory"] for run in runs]) + ".")
 
     burst = runs[0]["limiter-burst"]["config"]
     steady = runs[0]["limiter-steady"]["config"]
@@ -274,6 +317,28 @@ def compare(earlier, later):
         rows.append([str(callers)] + both(lambda run: per_second(run, name)) + both(duration(name, "med"), 2))
     out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after"], rows))
 
+    out.append("**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same "
+               "time. The counts are shown for every run.")
+    rows = []
+    for ending in ("", "-c2000"):
+        name = "inflight-gateway" + ending
+        measured = [runs for runs in (before, after) if all(name in run for run in runs)]
+        if not measured:
+            continue
+
+        def either(numbers, digits=0):
+            """Two cells, before and after, for a step that one of the two may not have."""
+            return [numbers(runs, digits) if runs in measured else "not measured" for runs in (before, after)]
+
+        rows.append([number(measured[0][0][name]["config"]["callers"], 0)]
+                    + either(lambda runs, digits: cell([per_second(run, name) for run in runs], digits))
+                    + either(lambda runs, digits: cell([duration(name, "med")(run) for run in runs], digits))
+                    + either(lambda runs, digits: each([value(run, name, "fake_max_in_flight", "value")
+                                                        for run in runs])))
+    out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after",
+                      "Most calls at the provider at once before", "Most calls at the provider at once after"],
+                     rows))
+
     return "\n\n".join(out) + "\n"
 
 
@@ -281,7 +346,8 @@ def put_in_readme(readme, start, end, text, what):
     """Replaces what is between two marker lines of the README."""
     content = readme.read_text()
     if start not in content or end not in content:
-        sys.exit(f"{readme} has no marker lines for the {what}; the README is unchanged")
+        sys.exit(f"{readme} has no marker lines for the {what}. Put these two lines where it should go:\n"
+                 f"{start}\n{end}")
     before, rest = content.split(start, 1)
     after = rest.split(end, 1)[1]
     readme.write_text(before + start + "\n" + text + end + after)
@@ -295,17 +361,19 @@ def main():
     arguments = parser.parse_args()
 
     results = arguments.results
-    summary = build(results)
-    (results / "summary.md").write_text(summary)
-    comparison = None
     if arguments.before:
+        # Only the comparison: the summary and the README's results stay as they are.
         comparison = compare(arguments.before, results)
         (results / "comparison.md").write_text(comparison)
+        if arguments.readme:
+            start, end = comparison_markers(arguments.before, results)
+            put_in_readme(arguments.readme, start, end, comparison, "comparison")
+        return
+    summary = build(results)
+    (results / "summary.md").write_text(summary)
     if arguments.readme:
         source = f"Source: the files in `loadtest/{results}/`.\n"
         put_in_readme(arguments.readme, START, END, summary + "\n" + source, "results")
-        if comparison:
-            put_in_readme(arguments.readme, COMPARISON_START, COMPARISON_END, comparison, "comparison")
 
 
 if __name__ == "__main__":

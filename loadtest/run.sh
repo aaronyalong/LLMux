@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the whole load test and writes the results.
 #
-#   ./run.sh           three full runs, about an hour; results in results/<date>-<commit>/,
+#   ./run.sh           three full runs, about 70 minutes; results in results/<date>-<commit>/,
 #                      and the table in ../README.md is rewritten from them
 #   ./run.sh --quick   one short run to check that everything works; results in .out/quick/,
 #                      which git ignores. Its numbers mean nothing.
@@ -59,16 +59,26 @@ cpu_stat() {
 		'awk "/^usage_usec|^nr_periods|^nr_throttled/ { printf \"%s \", \$2 }" /sys/fs/cgroup/cpu.stat; date +%s.%N'
 }
 
+# The gateway's memory as the kernel counts it for the container: bytes in use now, the
+# limit, and how often the kernel has killed a process in it for going over the limit.
+gateway_memory() {
+	docker compose exec -T gateway sh -c \
+		'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max; awk "/^oom_kill / { print \$2 }" /sys/fs/cgroup/memory.events' \
+		| tr '\n' ' '
+}
+
 # Records what the gateway and the database use of their CPU limits in the middle half of
-# the measured time of a step that is starting now. Argument: the name of the result file.
+# the measured time of a step that is starting now, and the gateway's memory at the end of
+# that half. Argument: the name of the result file.
 # The 7 seconds are 2 for k6 to start and the 5 between warm-up and measurement.
 cpu_in_the_middle() {
 	sleep "$((7 + WARMUP_S + MEASURE_S / 4))"
-	local gateway_before database_before gateway_after database_after
+	local gateway_before database_before gateway_after database_after memory
 	gateway_before=$(cpu_stat gateway); database_before=$(cpu_stat postgres)
 	sleep "$((MEASURE_S / 2))"
 	gateway_after=$(cpu_stat gateway); database_after=$(cpu_stat postgres)
-	python3 - "$gateway_before" "$gateway_after" "$database_before" "$database_after" >"$LOADTEST_OUT/$1.cpu.json" <<-'PY'
+	memory=$(gateway_memory)
+	python3 - "$gateway_before" "$gateway_after" "$database_before" "$database_after" "$memory" >"$LOADTEST_OUT/$1.cpu.json" <<-'PY'
 		import json, sys
 
 		def used(before, after):
@@ -80,7 +90,12 @@ cpu_in_the_middle() {
 		        "pausedPeriods": int(after[2] - before[2]),
 		    }
 
-		print(json.dumps({"gateway": used(*sys.argv[1:3]), "database": used(*sys.argv[3:5])}))
+		in_use, limit, kills = (int(n) for n in sys.argv[5].split())
+		print(json.dumps({
+		    "gateway": used(*sys.argv[1:3]),
+		    "database": used(*sys.argv[3:5]),
+		    "gatewayMemory": {"bytes": in_use, "limitBytes": limit, "killedForMemory": kills},
+		}))
 	PY
 }
 
@@ -132,6 +147,10 @@ for run in $(seq 1 "$RUNS"); do
 	# The rate limiter.
 	k6_step limiter-burst.js limiter-burst REQUESTS=50
 	k6_step limiter-steady.js limiter-steady "DURATION_S=$LIMITER_S" RATE=5
+	# Calls in flight again, with 2,000 callers. Last, so that the steps above run under
+	# the same conditions as in the results from before this step existed.
+	steady inflight-direct-c2000 direct 2000 2000
+	steady inflight-gateway-c2000 gateway 2000 2000
 
 	if [ "$run" = 1 ]; then
 		{

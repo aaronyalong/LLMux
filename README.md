@@ -198,7 +198,7 @@ provider instead.
 `loadtest/` holds a load test that one command repeats. It never calls a real provider.
 
 ```bash
-./loadtest/run.sh           # three full runs, about an hour; rewrites the table below
+./loadtest/run.sh           # three full runs, about 70 minutes; rewrites the table below
 ./loadtest/run.sh --quick   # three minutes, to check that the test itself works
 ```
 
@@ -239,43 +239,47 @@ How to read the numbers:
 ### Results
 
 <!-- loadtest-results:start (written by loadtest/report.py; do not edit by hand) -->
-Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit 9fb5545, sources unchanged since that commit. The gateway's container had 2 CPUs and 1 GB. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
+Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit 92a3e6d, sources unchanged since that commit. The gateway's container had 2 CPUs and 1 GB. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
 
 **Latency and throughput.** The fake provider answers at once. Each caller sends its next request as soon as the last one is answered.
 
 | Callers | Path | Requests/s | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|---|---|
-| 1 | straight to the fake provider | 5,765 (5,725 to 5,854) | 0.09 (0.09 to 0.09) | 0.15 (0.15 to 0.16) | 0.20 (0.20 to 0.20) |
-| 1 | through the gateway | 283 (280 to 288) | 3.24 (3.19 to 3.29) | 4.78 (4.69 to 4.81) | 5.60 (5.47 to 5.66) |
-| 4 | straight to the fake provider | 17,669 (17,599 to 18,040) | 0.13 (0.12 to 0.13) | 0.21 (0.20 to 0.21) | 0.31 (0.30 to 0.31) |
-| 4 | through the gateway | 1,016 (999 to 1,035) | 3.03 (2.99 to 3.06) | 6.15 (6.09 to 6.21) | 19.49 (17.30 to 19.89) |
-| 16 | straight to the fake provider | 24,626 (24,311 to 24,636) | 0.45 (0.45 to 0.46) | 1.32 (1.32 to 1.33) | 2.02 (2.01 to 2.04) |
-| 16 | through the gateway | 887 (877 to 901) | 8.28 (8.21 to 8.36) | 63.21 (62.66 to 63.74) | 74.10 (73.45 to 74.76) |
-| 64 | straight to the fake provider | 22,704 (22,499 to 22,997) | 1.96 (1.93 to 1.97) | 7.50 (7.43 to 7.62) | 11.16 (11.10 to 11.40) |
-| 64 | through the gateway | 850 (845 to 875) | 83.20 (81.77 to 83.62) | 110.84 (108.10 to 111.65) | 166.60 (161.23 to 167.90) |
+| 1 | straight to the fake provider | 7,141 (7,071 to 7,304) | 0.07 (0.07 to 0.07) | 0.12 (0.12 to 0.12) | 0.16 (0.16 to 0.17) |
+| 1 | through the gateway | 411 (405 to 415) | 2.19 (2.15 to 2.23) | 3.34 (3.33 to 3.35) | 4.10 (4.05 to 4.37) |
+| 4 | straight to the fake provider | 22,842 (22,555 to 23,475) | 0.10 (0.10 to 0.10) | 0.16 (0.15 to 0.16) | 0.22 (0.21 to 0.23) |
+| 4 | through the gateway | 1,261 (1,254 to 1,264) | 2.27 (2.26 to 2.27) | 4.71 (4.71 to 4.75) | 22.79 (22.32 to 22.98) |
+| 16 | straight to the fake provider | 33,629 (33,602 to 33,944) | 0.32 (0.32 to 0.33) | 0.96 (0.95 to 0.96) | 1.42 (1.41 to 1.44) |
+| 16 | through the gateway | 1,135 (1,126 to 1,142) | 8.00 (7.98 to 8.01) | 48.07 (47.96 to 48.48) | 59.72 (58.87 to 60.19) |
+| 64 | straight to the fake provider | 32,122 (31,517 to 32,609) | 1.40 (1.37 to 1.43) | 5.24 (5.17 to 5.34) | 7.99 (7.91 to 8.02) |
+| 64 | through the gateway | 1,136 (1,128 to 1,139) | 59.71 (59.50 to 60.17) | 94.52 (94.37 to 95.44) | 110.44 (109.98 to 112.13) |
 
 **What the gateway adds to one request**: the row "through the gateway" minus the row "straight to the fake provider", worked out for each run.
 
 | Callers | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|
-| 1 | 3.15 (3.10 to 3.20) | 4.63 (4.54 to 4.65) | 5.40 (5.27 to 5.46) |
-| 16 | 7.82 (7.76 to 7.91) | 61.88 (61.34 to 62.42) | 72.08 (71.42 to 72.75) |
+| 1 | 2.11 (2.08 to 2.16) | 3.23 (3.21 to 3.23) | 3.93 (3.89 to 4.21) |
+| 16 | 7.68 (7.65 to 7.69) | 47.11 (47.01 to 47.52) | 58.29 (57.45 to 58.75) |
 
 **Where throughput stops.** How much of their 2 CPUs each the gateway and the database used in the middle half of the measured time, from the kernel's accounting for their containers. "Paused" is the share of 100 ms periods in which a container was stopped because it had used up its 2 CPUs. Each step uses a new project, whose usage log starts empty and grows with every request; the two p50 columns split the measured time in half.
 
 | Callers | Requests/s | Gateway CPUs | Gateway paused | Database CPUs | Database paused | p50 ms, first half | p50 ms, second half | Failed requests, per run |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 283 (280 to 288) | 0.90 (0.88 to 0.92) | 0 (0 to 0) % | 0.21 (0.21 to 0.21) | 0 (0 to 0) % | 3.64 (3.54 to 3.68) | 2.95 (2.92 to 3.02) | 0, 0, 0 |
-| 4 | 1,016 (999 to 1,035) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 0.80 (0.80 to 0.80) | 0 (0 to 0) % | 3.04 (3.01 to 3.07) | 3.02 (2.97 to 3.04) | 0, 0, 0 |
-| 16 | 887 (877 to 901) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.03 (1.03 to 1.03) | 0 (0 to 0) % | 8.22 (8.19 to 8.42) | 8.29 (8.22 to 8.33) | 0, 0, 0 |
-| 64 | 850 (845 to 875) | 2.00 (2.00 to 2.00) | 100 (99 to 100) % | 0.98 (0.98 to 0.99) | 0 (0 to 0) % | 83.47 (81.77 to 83.68) | 82.92 (81.77 to 83.53) | 0, 0, 0 |
+| 1 | 411 (405 to 415) | 0.91 (0.86 to 0.93) | 0 (0 to 1) % | 0.21 (0.21 to 0.21) | 0 (0 to 0) % | 2.44 (2.38 to 2.45) | 2.01 (2.00 to 2.07) | 0, 0, 0 |
+| 4 | 1,261 (1,254 to 1,264) | 1.97 (1.97 to 1.97) | 96 (95 to 96) % | 0.72 (0.72 to 0.73) | 0 (0 to 0) % | 2.27 (2.26 to 2.28) | 2.26 (2.25 to 2.28) | 0, 0, 0 |
+| 16 | 1,135 (1,126 to 1,142) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.02 (1.02 to 1.03) | 0 (0 to 0) % | 8.07 (8.06 to 8.17) | 7.90 (7.87 to 7.94) | 0, 0, 0 |
+| 64 | 1,136 (1,128 to 1,139) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.02 (1.01 to 1.02) | 0 (0 to 0) % | 59.12 (59.03 to 59.24) | 60.32 (59.97 to 61.12) | 0, 0, 0 |
 
-**Calls in flight.** The fake provider takes 2 seconds to answer and 300 callers wait at the same time.
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Paused" is as in the table above. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. It includes memory the JVM took earlier in the run and has kept.
 
-| Path | Requests/s | p50 ms | p95 ms | Most calls at the provider at once, per run | Failed requests, per run |
-|---|---|---|---|---|---|
-| straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,000) | 2,003 (2,003 to 2,004) | 300, 300, 300 | 0, 0, 0 |
-| through the gateway | 102 (102 to 102) | 2,413 (2,316 to 2,541) | 3,968 (3,962 to 3,999) | 200, 200, 200 | 0, 0, 0 |
+| Callers | Path | Requests/s | p50 ms | p95 ms | Most calls at the provider at once, per run | Gateway CPUs | Gateway paused | Gateway memory, MiB | Failed requests, per run |
+|---|---|---|---|---|---|---|---|---|---|
+| 300 | straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,000) | 2,004 (2,004 to 2,004) | 300, 300, 300 | - | - | - | 0, 0, 0 |
+| 300 | through the gateway | 150 (150 to 150) | 2,017 (2,016 to 2,025) | 2,131 (2,123 to 2,157) | 300, 300, 300 | 0.28 (0.28 to 0.28) | 0 (0 to 1) % | 579 (571 to 581) | 0, 0, 0 |
+| 2,000 | straight to the fake provider | 1,000 (1,000 to 1,000) | 2,000 (2,000 to 2,000) | 2,014 (2,007 to 2,017) | 2,000, 2,000, 2,000 | - | - | - | 0, 2, 11 |
+| 2,000 | through the gateway | 816 (812 to 820) | 2,446 (2,429 to 2,465) | 3,164 (3,065 to 3,315) | 2,000, 2,000, 2,000 | 1.62 (1.55 to 1.63) | 52 (49 to 53) % | 1,021 (1,018 to 1,021) | 0, 0, 0 |
+
+The gateway's container may use 1,024 MiB. Times the kernel had killed the gateway for going over that by the end of each run: 0, 0, 0.
 
 **Rate limiter.** A new project each time, with the default limits: a bucket of 10 requests, refilled at 30 a minute. These are counts, so every run is shown.
 
@@ -285,19 +289,19 @@ Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical
 | refused with 429 | 40 | 40, 40, 40 |
 | answered in any other way | 0 | 0, 0, 0 |
 | requests that reached the provider | 10 | 10, 10, 10 |
-| 5 requests a second for 60 s: sent | 300, give or take 1 | 301, 301, 300 |
-| answered | 40, give or take 1 | 40, 40, 39 |
+| 5 requests a second for 60 s: sent | 300, give or take 1 | 300, 301, 301 |
+| answered | 40, give or take 1 | 39, 40, 40 |
 | refused with 429 | the rest | 261, 261, 261 |
 | answered in any other way | 0 | 0, 0, 0 |
 | 429 answers without a Retry-After header | 0 | 0, 0, 0 |
 | requests k6 could not send on time | 0 | 0, 0, 0 |
-| a second project sending every 3 s meanwhile: answered | all | 21, 21, 20 |
+| a second project sending every 3 s meanwhile: answered | all | 21, 20, 20 |
 | that second project: refused | 0 | 0, 0, 0 |
-| requests that reached the provider, both projects | the two "answered" rows added | 61, 61, 59 |
+| requests that reached the provider, both projects | the two "answered" rows added | 60, 60, 60 |
 
-Time to answer a refused request (429): p50 2.13 (2.09 to 2.38) ms, p95 2.67 (2.66 to 3.72) ms.
+Time to answer a refused request (429): p50 2.76 (2.72 to 2.98) ms, p95 3.93 (3.85 to 3.97) ms.
 
-Source: the files in `loadtest/results/2026-12-30-9fb5545/`.
+Source: the files in `loadtest/results/2026-12-30-92a3e6d/`.
 <!-- loadtest-results:end -->
 
 ### Before and after the running total
@@ -313,7 +317,7 @@ from the two result folders, from `loadtest/`:
 python3 report.py results/2026-12-30-9fb5545 --before results/2026-12-29-c3b891e --readme ../README.md
 ```
 
-<!-- loadtest-comparison:start (written by loadtest/report.py; do not edit by hand) -->
+<!-- loadtest-comparison:start 2026-12-29-c3b891e to 2026-12-30-9fb5545 (written by loadtest/report.py; do not edit by hand) -->
 **Before**: `loadtest/results/2026-12-29-c3b891e/` (commit c3b891e, sources unchanged since that commit, measured 2026-12-29, 3 runs). **After**: `loadtest/results/2026-12-30-9fb5545/` (commit 9fb5545, sources unchanged since that commit, measured 2026-12-30, 3 runs). Both were measured on the same machine with the same kernel, Docker, Java, container limits and images. A cell shows the median of the runs, with the lowest and highest run in brackets.
 
 **Through the gateway.** The fake provider answers at once.
@@ -342,39 +346,97 @@ python3 report.py results/2026-12-30-9fb5545 --before results/2026-12-29-c3b891e
 | 4 | 19,637 (19,540 to 19,756) | 17,669 (17,599 to 18,040) | 0.12 (0.11 to 0.12) | 0.13 (0.12 to 0.13) |
 | 16 | 28,279 (28,261 to 28,603) | 24,626 (24,311 to 24,636) | 0.39 (0.39 to 0.39) | 0.45 (0.45 to 0.46) |
 | 64 | 26,784 (25,531 to 27,029) | 22,704 (22,499 to 22,997) | 1.68 (1.65 to 1.76) | 1.96 (1.93 to 1.97) |
-<!-- loadtest-comparison:end -->
+
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. The counts are shown for every run.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after |
+|---|---|---|---|---|---|---|
+| 300 | 102 (102 to 102) | 102 (102 to 102) | 2,345 (2,325 to 2,347) | 2,413 (2,316 to 2,541) | 200, 200, 200 | 200, 200, 200 |
+<!-- loadtest-comparison:end 2026-12-29-c3b891e to 2026-12-30-9fb5545 -->
+
+### Before and after virtual threads
+
+In the run before this one (commit `9fb5545`), a call that is not streamed held one of
+Tomcat's 200 request threads while the provider worked, so at most 200 calls were in
+flight at once. The gateway now gives every request a virtual thread
+(`spring.threads.virtual.enabled=true`). That one line is all that changed in the
+gateway's code between the two commits. The test gained one step, calls in flight with
+2,000 callers, which the run before does not have. From `loadtest/`:
+
+```bash
+python3 report.py results/2026-12-30-92a3e6d --before results/2026-12-30-9fb5545 --readme ../README.md
+```
+
+<!-- loadtest-comparison:start 2026-12-30-9fb5545 to 2026-12-30-92a3e6d (written by loadtest/report.py; do not edit by hand) -->
+**Before**: `loadtest/results/2026-12-30-9fb5545/` (commit 9fb5545, sources unchanged since that commit, measured 2026-12-30, 3 runs). **After**: `loadtest/results/2026-12-30-92a3e6d/` (commit 92a3e6d, sources unchanged since that commit, measured 2026-12-30, 3 runs). Both were measured on the same machine with the same kernel, Docker, Java, container limits and images. A cell shows the median of the runs, with the lowest and highest run in brackets.
+
+**Through the gateway.** The fake provider answers at once.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | p99 ms before | p99 ms after |
+|---|---|---|---|---|---|---|
+| 1 | 283 (280 to 288) | 411 (405 to 415) | 3.24 (3.19 to 3.29) | 2.19 (2.15 to 2.23) | 5.60 (5.47 to 5.66) | 4.10 (4.05 to 4.37) |
+| 4 | 1,016 (999 to 1,035) | 1,261 (1,254 to 1,264) | 3.03 (2.99 to 3.06) | 2.27 (2.26 to 2.27) | 19.49 (17.30 to 19.89) | 22.79 (22.32 to 22.98) |
+| 16 | 887 (877 to 901) | 1,135 (1,126 to 1,142) | 8.28 (8.21 to 8.36) | 8.00 (7.98 to 8.01) | 74.10 (73.45 to 74.76) | 59.72 (58.87 to 60.19) |
+| 64 | 850 (845 to 875) | 1,136 (1,128 to 1,139) | 83.20 (81.77 to 83.62) | 59.71 (59.50 to 60.17) | 166.60 (161.23 to 167.90) | 110.44 (109.98 to 112.13) |
+
+**The same steps from the containers' side.** CPUs used of the 2 each container has, in the middle half of the measured time. The last two columns are the p50 of the second half of the measured time divided by the p50 of the first half: 1.0 means that requests did not get slower while the project's usage log grew.
+
+| Callers | Gateway CPUs before | Gateway CPUs after | Database CPUs before | Database CPUs after | Second half / first half before | Second half / first half after |
+|---|---|---|---|---|---|---|
+| 1 | 0.90 (0.88 to 0.92) | 0.91 (0.86 to 0.93) | 0.21 (0.21 to 0.21) | 0.21 (0.21 to 0.21) | 0.8 (0.8 to 0.8) | 0.8 (0.8 to 0.8) |
+| 4 | 2.00 (2.00 to 2.00) | 1.97 (1.97 to 1.97) | 0.80 (0.80 to 0.80) | 0.72 (0.72 to 0.73) | 1.0 (1.0 to 1.0) | 1.0 (1.0 to 1.0) |
+| 16 | 2.00 (2.00 to 2.00) | 2.00 (2.00 to 2.00) | 1.03 (1.03 to 1.03) | 1.02 (1.02 to 1.03) | 1.0 (1.0 to 1.0) | 1.0 (1.0 to 1.0) |
+| 64 | 2.00 (2.00 to 2.00) | 2.00 (2.00 to 2.00) | 0.98 (0.98 to 0.99) | 1.02 (1.01 to 1.02) | 1.0 (1.0 to 1.0) | 1.0 (1.0 to 1.0) |
+
+**Control: straight to the fake provider.** These requests do not pass through the gateway, so a difference here comes from the machine or the moment, not from the gateway.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after |
+|---|---|---|---|---|
+| 1 | 5,765 (5,725 to 5,854) | 7,141 (7,071 to 7,304) | 0.09 (0.09 to 0.09) | 0.07 (0.07 to 0.07) |
+| 4 | 17,669 (17,599 to 18,040) | 22,842 (22,555 to 23,475) | 0.13 (0.12 to 0.13) | 0.10 (0.10 to 0.10) |
+| 16 | 24,626 (24,311 to 24,636) | 33,629 (33,602 to 33,944) | 0.45 (0.45 to 0.46) | 0.32 (0.32 to 0.33) |
+| 64 | 22,704 (22,499 to 22,997) | 32,122 (31,517 to 32,609) | 1.96 (1.93 to 1.97) | 1.40 (1.37 to 1.43) |
+
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. The counts are shown for every run.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after |
+|---|---|---|---|---|---|---|
+| 300 | 102 (102 to 102) | 150 (150 to 150) | 2,413 (2,316 to 2,541) | 2,017 (2,016 to 2,025) | 200, 200, 200 | 300, 300, 300 |
+| 2,000 | not measured | 816 (812 to 820) | not measured | 2,446 (2,429 to 2,465) | not measured | 2,000, 2,000, 2,000 |
+<!-- loadtest-comparison:end 2026-12-30-9fb5545 to 2026-12-30-92a3e6d -->
 
 ### What this run shows
 
-This is my reading of the run of 2026-12-30 (commit `9fb5545`), next to the run before
+This is my reading of the run of 2026-12-30 at commit `92a3e6d`, next to the run before
 it.
 
 - **The rate limiter holds under load.** In every run the counts are the expected ones.
   A refused request never reaches the provider, a second project is not affected by the
   one being refused, and every `429` carries `Retry-After`.
-- **One caller at a time, the gateway adds about 3 milliseconds** (the first row of
+- **One caller at a time, the gateway adds about 2 milliseconds** (the first row of
   "What the gateway adds"). In that time it checks the key, the rate limit and the
   budget, and writes the usage row and the total.
-- **From 4 callers up, the gateway answers about three times as many requests per
-  second as before** (the first before/after table). The machine itself was somewhat
-  slower during the second run: the control rows, which do not pass through the
-  gateway, are lower.
-- **Requests no longer get slower as a project's usage log grows.** The second half of
-  each measured minute is as fast as the first. Before, at 16 callers, it took over five
-  times as long.
-- **The gateway's own CPUs are now what stops throughput, not the database.** From 4
-  callers up the gateway uses all of its 2 CPUs, and the database about half of its
-  own. Before, it was the other way round. More callers than 4 bring no more requests
-  per second, only longer waits.
-- **The waits at 16 and 64 callers are shaped by the gateway container's CPU limit.**
-  Once the container has used its share of a 100 ms period it is stopped until the next
-  one, and requests wait with it. A gateway with more CPUs would give other numbers;
-  this test does not measure that.
-- **At most 200 calls are in flight at once.** With a provider that takes 2 seconds and
-  300 callers, the provider never held more than 200 calls. That is Tomcat's default
-  number of request threads; the other callers wait for a free one. The running total
-  did not change this. The gateway has since been switched to virtual threads, which
-  removes this limit; see the note under "Known limitations".
+- **200 is no longer the most calls in flight.** With 300 callers the provider now holds
+  300 calls at once where it held 200, and the gateway passes on all 150 requests a
+  second that the provider can answer. With 2,000 callers it holds 2,000.
+- **At 2,000 calls in flight the gateway is at the end of its container.** It passes on
+  about 800 requests a second where the provider alone answers 1,000, it is paused in
+  about half of all periods for having used its 2 CPUs, and its memory stands at the
+  container's limit. The kernel did not kill it in any run. This test does not go
+  higher, so it does not show where it breaks.
+- **This run cannot say whether virtual threads changed throughput.** With a provider
+  that answers at once, the gateway did a quarter to a half more requests per second
+  than in the run before. But the control rows, which do not pass through the gateway,
+  rose by about as much, so the machine was faster this time.
+- **The gateway's own CPUs are what stops throughput, not the database**, as in the run
+  before. From 4 callers up the gateway uses its 2 CPUs and the database about half of
+  its own, and more callers bring no more requests per second, only longer waits.
+- **Requests do not get slower as a project's usage log grows.** The second half of
+  each measured minute is as fast as the first.
+- **A few requests straight to the fake provider failed at 2,000 callers**: 2 and 11 of
+  60,000 in two of the three runs, none in the first. The gateway is not on that path;
+  the failure is between k6 and the fake provider. I have not found the cause. Through
+  the gateway no request failed in any step.
 
 ## Known limitations
 
@@ -414,19 +476,14 @@ are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
 hand in the database leaves the total as it was, and nothing recomputes it.
 
-**The calls-in-flight numbers of the load test are older than the gateway.** In the run
-under [Load test](#load-test) at most 200 calls were in flight at once, because a call
-that is not streamed held one of Tomcat's 200 request threads while the provider
-worked. The gateway now gives every request a virtual thread
-(`spring.threads.virtual.enabled`), and a test holds 250 calls at a provider at once.
-The load test has not been rerun since, so the numbers above do not show what that
-changed.
-
-**Nothing caps the calls in flight.** With the 200 threads gone, how many calls can wait
-for a provider at once is bounded by the gateway's memory and CPUs, not by a setting.
-Enough callers at the same moment can therefore use up the memory the gateway has. A
-project's rate limit and budget still apply to each request. A configurable cap on calls
-in flight is planned as the next phase.
+**Nothing caps the calls in flight.** Every request has a virtual thread of its own
+(`spring.threads.virtual.enabled`), so how many calls can wait for a provider at once is
+bounded by the gateway's memory and CPUs, not by a setting. In the load test, with 1 GB
+for the gateway's container, 2,000 calls in flight brought its memory to the container's
+limit (see [Load test](#load-test)). It was not killed there, and the test does not go
+higher. Enough callers at the same moment can therefore use up the memory the gateway
+has. A project's rate limit and budget still apply to each request. A configurable cap
+on calls in flight is planned as the next phase.
 
 **The limit of HTTP/2 on calls to the Claude API is untested.** The gateway's HTTP
 client speaks HTTP/2 when the server offers it, and then sends all its calls over one
