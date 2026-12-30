@@ -123,6 +123,9 @@
 						<excludedEnvironmentVariable>LLMUX_DB_USER</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_OLLAMA_BASE_URL</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_PROVIDERS</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_RATE_LIMIT_BURST</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_RATE_LIMIT_ON_REDIS_FAILURE</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_REDIS_HOST</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_REDIS_PORT</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>SPRING_APPLICATION_JSON</excludedEnvironmentVariable>

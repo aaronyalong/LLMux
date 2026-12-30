@@ -28,6 +28,14 @@ services:
       # The README says how to turn the fallback on.
       LLMUX_PROVIDERS: ${LLMUX_PROVIDERS:-claude}
       LLMUX_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      # Optional settings. A name without a value means: pass it on if .env or the shell
+      # sets it, and leave it out of the container otherwise. Left out, the gateway uses
+      # its own default (README, "Limits and budgets"). Do not set one to an empty value:
+      # the gateway then stops at startup.
+      LLMUX_RATE_LIMIT_BURST:
+      LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE:
+      LLMUX_RATE_LIMIT_ON_REDIS_FAILURE:
+      LLMUX_CALLS_IN_FLIGHT_MAX:
     extra_hosts:
       # Gives this machine a name inside the container. Only the Ollama fallback uses it.
       - "host.docker.internal:host-gateway"
@@ -40,7 +48,7 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
-    # The JVM takes up to three quarters of this for its heap (see the Dockerfile).
+    # The JVM takes up to 60 % of this for its heap (see the Dockerfile).
     mem_limit: 1g
     healthcheck:
       # Shows that the gateway is up and answering. It does not check the database or Redis.

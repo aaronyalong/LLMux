@@ -1186,3 +1186,48 @@ swap and the limit part of every run.
 - A resource that two code paths can return needs one owner at a time, or a return
   that is safe to repeat. Here it has both.
 - A test for "it does not leak" is to do the thing more often than there are places.
+
+### Step 3: a smaller heap, and the limits as variables
+
+**Decisions**
+- `-XX:MaxRAMPercentage` goes from 75 to 60 in the Dockerfile. With 1 GB the largest
+  heap is then 616 MiB where it was 768. With the 262 to 292 MiB the JVM had outside the
+  heap, a full heap now fits in the container; before, it did not.
+- Four settings can be set with a variable: `LLMUX_RATE_LIMIT_BURST`,
+  `LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE`, `LLMUX_RATE_LIMIT_ON_REDIS_FAILURE` and
+  `LLMUX_CALLS_IN_FLIGHT_MAX`.
+- `compose.yaml` names them without a value. Compose then passes one on when `.env` or
+  the shell sets it and leaves it out of the container otherwise, so the defaults are
+  written in one place, `application.properties`.
+- `application.properties` refers to each variable with a placeholder, as it already
+  did for the database settings. Without that, a line in `.env` would do nothing for a
+  gateway started with `./mvnw spring-boot:run`.
+- A variable that is set but empty stops the gateway at startup. I left that as it is:
+  the other choice was to repeat the defaults in `compose.yaml`.
+- Surefire keeps the three new names out of the test JVM, like the others.
+
+**Checked**
+- `./mvnw test`: 359 tests. `SettingsFromVariablesTests` loads the real configuration
+  files and reads the four settings three ways: no variable (the defaults), the names as
+  lines of a properties file (what `.env` is to Spring), and the names as environment
+  variables (what a container gets). With one placeholder taken out, the second fails.
+- By hand, the image as the Dockerfile builds it now, on a throwaway copy of the load
+  test's stack with three of the variables set for the container:
+  - the largest heap of a JVM in the container is 616 MiB of the 1,024;
+  - with a burst of 2, four calls of a new project get 200, 200, 429, 429;
+  - with a cap of 7, 20 callers and a provider taking 1 second, the provider never had
+    more than 7 calls at once.
+- By hand, the real `compose.yaml` with a made-up `.env` that sets two of the four: the
+  container gets those two, and the other two are not set in it.
+- Not measured here: what the smaller heap does to memory and throughput under load.
+  That is the rerun in the next step.
+
+**Learned**
+- Spring turns `LLMUX_RATE_LIMIT_BURST` into `llmux.rate-limit.burst` only for real
+  environment variables. The same name in a properties file is just a property nobody
+  asks for. The `.env` file is read as a properties file, so a variable works from there
+  only if something refers to it by name.
+- A container sees only the variables its compose file names. A name with no value is
+  "pass it on if it is set", and an unset one does not reach the container at all.
+- `MaxRAMPercentage` is a share of the container's limit, not of what is free in it.
+  What the JVM needs outside the heap has to fit in the rest.

@@ -48,7 +48,10 @@ EXPOSE 8080
 
 # The JVM sizes its heap from the memory it is allowed. The default is a quarter of it,
 # which suits a machine shared with other programs. In a container this is the only one.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+# Not more than 60 %: the JVM also needs memory outside the heap, for its classes, its
+# compiled code and its threads. With 1 GB that was 262 to 292 MiB when I measured it
+# (DEVLOG.md, Phase 10), so a heap of 75 % and the rest did not fit in the container.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60"
 
 # The list form runs java directly, not under a shell, so that "docker stop" reaches the
 # JVM and Spring can finish the requests in flight before it exits.

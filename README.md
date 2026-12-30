@@ -177,15 +177,25 @@ Without `"stream": true` nothing changes: the reply is one JSON object.
 
 ## Limits and budgets
 
-| Setting | Default | Property |
-|---|---|---|
-| Burst of requests per project | 10 | `llmux.rate-limit.burst` |
-| Refill rate per project | 30 per minute | `llmux.rate-limit.requests-per-minute` |
-| Monthly budget per project | $5.00 | `llmux.budget.default-monthly-usd` |
-| Chat calls in flight, all projects together | 500 | `llmux.calls-in-flight.max` |
+| Setting | Default | Property | Variable |
+|---|---|---|---|
+| Burst of requests per project | 10 | `llmux.rate-limit.burst` | `LLMUX_RATE_LIMIT_BURST` |
+| Refill rate per project | 30 per minute | `llmux.rate-limit.requests-per-minute` | `LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE` |
+| When Redis cannot be reached | `allow` | `llmux.rate-limit.on-redis-failure` | `LLMUX_RATE_LIMIT_ON_REDIS_FAILURE` |
+| Monthly budget per project | $5.00 | `llmux.budget.default-monthly-usd` | none |
+| Chat calls in flight, all projects together | 500 | `llmux.calls-in-flight.max` | `LLMUX_CALLS_IN_FLIGHT_MAX` |
 
-A project can be given its own values for the first three with
-`PUT /admin/projects/{id}/limits`. The fourth is one number for the whole gateway.
+A project can be given its own burst, refill rate and budget with
+`PUT /admin/projects/{id}/limits`. The other two are for the whole gateway.
+
+A setting that has a variable can be changed without touching `application.properties`:
+
+- Put the variable in `.env`, as `.env.example` shows. Both ways of running the gateway
+  read it: `./mvnw spring-boot:run` directly, and `docker compose --profile app`, which
+  passes these variables on to the container.
+- Or set it in the environment the gateway starts in.
+- Leave a variable out to get the default. One that is set but empty, or set to a value
+  that is not allowed, stops the gateway at startup with an error that names the setting.
 
 Over the rate limit, a request gets `429` with a `Retry-After` header. Over the budget,
 it gets `402`. The budget month is the calendar month in UTC.
@@ -524,8 +534,10 @@ memory to disk at that load. The run itself did not record swap, so the tables h
 figure for it. The cap now keeps that step at 500 calls in flight. How much memory the
 gateway uses at 500 has not been measured yet: the default is half of 1,000, the highest
 number I measured by hand at which the container stayed within its limit without
-swapping (`DEVLOG.md`, Phase 10). A rerun with the cap, in a container that may not
-swap, is the last step of this phase.
+swapping (`DEVLOG.md`, Phase 10). The image has also changed since that run: the JVM's
+heap may now take 60 % of the container's memory, where it took 75 %. A rerun with the
+cap and the smaller heap, in a container that may not swap, is the last step of this
+phase.
 
 **The cap on calls in flight is one number for all projects.** A project whose rate
 limit lets it start enough calls can hold every slot, and the other projects are then
