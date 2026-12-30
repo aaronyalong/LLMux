@@ -854,3 +854,72 @@ copy of the load-test stack, 16 callers; not part of the repeatable run)
   `findById` goes to the database. Inside one transaction a second `findById` of the same
   key would return the object loaded the first time, without asking the database, even
   if an SQL statement had changed the row in between.
+
+### Step 3: the same load test again, before and after
+
+**Decisions**
+- `./loadtest/run.sh` was rerun unchanged at commit `9fb5545`; the results are in
+  `loadtest/results/2026-12-30-9fb5545/`. The harness files are the ones of the first
+  run, and between the two commits only the running total changed in the gateway.
+- `report.py` takes `--before <folder>` and then also writes `comparison.md`: requests
+  per second, p50 and p99 through the gateway; the CPUs the gateway and the database
+  used; the second half of the measured minute against the first; and the rows that do
+  not pass through the gateway, as a control. It also compares the two
+  `environment.txt` files and says so if the machine, kernel, Docker, Java, limits or
+  images differ.
+- In the README the comparison has its own marker lines. A later plain `run.sh` rewrites
+  the results table and leaves the comparison, which names its two folders, alone.
+- `run.sh` is unchanged.
+- Known limitations: "the load test numbers are older than the budget check" is gone.
+  New: the calls of one project are written one at a time. It has no numbers in the
+  README, because the load test does not measure it (see below).
+
+**Measured** (repeatable: `./loadtest/run.sh`; 3 runs each, median)
+- Requests per second through the gateway at 1 / 4 / 16 / 64 callers: 202 / 345 / 312 /
+  285 before, 283 / 1,016 / 887 / 850 after.
+- p50 at 16 callers: 80.33 ms before, 8.28 ms after.
+- The second half of the measured minute at 16 callers took 5.7 times as long as the
+  first before, 1.0 times after.
+- What stops throughput moved. Before: database at 2.00 of 2 CPUs, gateway at about
+  0.65. After, from 4 callers up: gateway at 2.00 of 2 CPUs and paused in every period,
+  database at 0.80 to 1.03.
+- The control rows (straight to the fake provider) are 10 to 15 % lower in the second
+  run, so the machine was somewhat slower then. The gain is not flattered by it.
+- Calls in flight and the rate limiter came out as before: 200 calls at most, 102
+  requests a second; 10 of 50 answered in the burst; no failed request.
+
+**Does the one total row limit throughput at 64 callers on one project?** Measured by
+hand, once, on a throwaway copy of the load test's stack with `pg_stat_statements`
+switched on. Not repeatable with `run.sh`, so not in the README.
+- Method: 64 callers, 30 s warm-up and 60 s measured, as in the load test. In turn: all
+  64 callers on one project, then 64 projects with one caller each, so that no two
+  callers share a total row. Two discarded steps first, to warm the JVM up. Database
+  sessions waiting for a lock were counted five times a second.
+- With the load test's 2 gateway CPUs, three pairs: one project 829, 845, 841 requests a
+  second; 64 projects 889, 868, 880. One project is 3 to 7 % lower in every pair. The
+  gateway is at its 2 CPUs in both. The database uses 1.01 to 1.05 CPUs with one project
+  and 0.79 to 0.82 with 64.
+- The lock is busy all the same. With one project, 5 to 6 of the gateway's 10 database
+  connections were waiting for it on average, and the statement that adds to the total
+  took 6.8 to 7.0 ms on average. With 64 projects nothing waited and it took 0.05 ms.
+- With 6 gateway CPUs, two pairs: one project 1,255 and 1,212 requests a second; 64
+  projects 1,546 and 1,503, so about 19 % lower. The gateway is then not at its limit
+  (3.5 to 3.7 and 4.6 to 4.8 CPUs) and the database is at its 2 CPUs in both.
+- So: at the load test's settings the lock is not what stops throughput; the gateway's
+  CPUs are. It costs a few percent there, and about a fifth once the gateway has CPUs to
+  spare, where the database's 2 CPUs are the limit and one project gets less out of them.
+
+**Learned**
+- A lock can be waited for constantly without being the bottleneck. The requests that
+  wait for the total row would otherwise wait for a gateway CPU.
+- The row lock is held from the statement that takes it until the commit, and the
+  commit is a round trip from the gateway. That is why a statement of 0.05 ms can hold up
+  others for milliseconds.
+- My first try at the lock measurement was useless because the gateway was cold: 345
+  requests a second in the first step, 656 in the second, about 830 from the third on.
+  With 2 CPUs, 30 seconds of warm-up are not enough from a cold start. In `run.sh` the
+  64-caller step is warm because the steps before it did the warming. The 1-caller step
+  is the gateway's first, and there the second half of the minute is faster than the
+  first (3.64 ms and 2.95 ms), so that row still contains some warming up.
+- Removing one bottleneck shows the next one. The numbers after a fix describe a
+  different limit than the numbers before it.

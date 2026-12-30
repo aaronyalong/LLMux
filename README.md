@@ -223,7 +223,8 @@ How it works:
   laptop has: 2 CPUs for the gateway, 2 for PostgreSQL, 1 for Redis, 4 each for the fake
   provider and k6.
 - `loadtest/report.py` writes the tables from the files k6 wrote. No number below was
-  typed by hand.
+  typed by hand. Given two result folders it also writes them side by side (see
+  "Before and after the running total").
 
 How to read the numbers:
 
@@ -238,43 +239,43 @@ How to read the numbers:
 ### Results
 
 <!-- loadtest-results:start (written by loadtest/report.py; do not edit by hand) -->
-Measured 2026-12-29 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit c3b891e, sources unchanged since that commit. The gateway's container had 2 CPUs and 1 GB. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
+Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit 9fb5545, sources unchanged since that commit. The gateway's container had 2 CPUs and 1 GB. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
 
 **Latency and throughput.** The fake provider answers at once. Each caller sends its next request as soon as the last one is answered.
 
 | Callers | Path | Requests/s | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|---|---|
-| 1 | straight to the fake provider | 6,421 (6,415 to 6,459) | 0.08 (0.08 to 0.08) | 0.14 (0.14 to 0.14) | 0.18 (0.18 to 0.18) |
-| 1 | through the gateway | 202 (202 to 203) | 4.68 (4.67 to 4.68) | 6.02 (5.97 to 6.06) | 7.09 (6.93 to 7.24) |
-| 4 | straight to the fake provider | 19,637 (19,540 to 19,756) | 0.12 (0.11 to 0.12) | 0.19 (0.18 to 0.19) | 0.27 (0.27 to 0.28) |
-| 4 | through the gateway | 345 (341 to 346) | 8.24 (8.16 to 8.25) | 38.07 (38.06 to 38.22) | 46.25 (45.33 to 46.41) |
-| 16 | straight to the fake provider | 28,279 (28,261 to 28,603) | 0.39 (0.39 to 0.39) | 1.13 (1.12 to 1.14) | 1.71 (1.69 to 1.72) |
-| 16 | through the gateway | 312 (311 to 312) | 80.33 (80.11 to 80.87) | 94.24 (94.12 to 94.41) | 98.17 (97.74 to 98.19) |
-| 64 | straight to the fake provider | 26,784 (25,531 to 27,029) | 1.68 (1.65 to 1.76) | 6.31 (6.28 to 6.63) | 9.31 (9.29 to 9.93) |
-| 64 | through the gateway | 285 (283 to 289) | 204.06 (203.62 to 204.98) | 390.00 (387.66 to 392.16) | 483.96 (475.17 to 490.79) |
+| 1 | straight to the fake provider | 5,765 (5,725 to 5,854) | 0.09 (0.09 to 0.09) | 0.15 (0.15 to 0.16) | 0.20 (0.20 to 0.20) |
+| 1 | through the gateway | 283 (280 to 288) | 3.24 (3.19 to 3.29) | 4.78 (4.69 to 4.81) | 5.60 (5.47 to 5.66) |
+| 4 | straight to the fake provider | 17,669 (17,599 to 18,040) | 0.13 (0.12 to 0.13) | 0.21 (0.20 to 0.21) | 0.31 (0.30 to 0.31) |
+| 4 | through the gateway | 1,016 (999 to 1,035) | 3.03 (2.99 to 3.06) | 6.15 (6.09 to 6.21) | 19.49 (17.30 to 19.89) |
+| 16 | straight to the fake provider | 24,626 (24,311 to 24,636) | 0.45 (0.45 to 0.46) | 1.32 (1.32 to 1.33) | 2.02 (2.01 to 2.04) |
+| 16 | through the gateway | 887 (877 to 901) | 8.28 (8.21 to 8.36) | 63.21 (62.66 to 63.74) | 74.10 (73.45 to 74.76) |
+| 64 | straight to the fake provider | 22,704 (22,499 to 22,997) | 1.96 (1.93 to 1.97) | 7.50 (7.43 to 7.62) | 11.16 (11.10 to 11.40) |
+| 64 | through the gateway | 850 (845 to 875) | 83.20 (81.77 to 83.62) | 110.84 (108.10 to 111.65) | 166.60 (161.23 to 167.90) |
 
 **What the gateway adds to one request**: the row "through the gateway" minus the row "straight to the fake provider", worked out for each run.
 
 | Callers | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|
-| 1 | 4.60 (4.59 to 4.60) | 5.88 (5.84 to 5.92) | 6.91 (6.75 to 7.06) |
-| 16 | 79.95 (79.72 to 80.48) | 93.10 (92.98 to 93.29) | 96.47 (96.03 to 96.49) |
+| 1 | 3.15 (3.10 to 3.20) | 4.63 (4.54 to 4.65) | 5.40 (5.27 to 5.46) |
+| 16 | 7.82 (7.76 to 7.91) | 61.88 (61.34 to 62.42) | 72.08 (71.42 to 72.75) |
 
 **Where throughput stops.** How much of their 2 CPUs each the gateway and the database used in the middle half of the measured time, from the kernel's accounting for their containers. "Paused" is the share of 100 ms periods in which a container was stopped because it had used up its 2 CPUs. Each step uses a new project, whose usage log starts empty and grows with every request; the two p50 columns split the measured time in half.
 
 | Callers | Requests/s | Gateway CPUs | Gateway paused | Database CPUs | Database paused | p50 ms, first half | p50 ms, second half | Failed requests, per run |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 202 (202 to 203) | 0.64 (0.63 to 0.64) | 0 (0 to 0) % | 0.46 (0.46 to 0.46) | 0 (0 to 0) % | 4.53 (4.48 to 4.54) | 4.84 (4.80 to 4.90) | 0, 0, 0 |
-| 4 | 345 (341 to 346) | 0.66 (0.66 to 0.67) | 0 (0 to 0) % | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 7.39 (7.37 to 7.46) | 9.36 (9.21 to 9.37) | 0, 0, 0 |
-| 16 | 312 (311 to 312) | 0.64 (0.63 to 0.64) | 0 (0 to 0) % | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 15.26 (14.89 to 15.28) | 87.07 (86.54 to 87.29) | 0, 0, 0 |
-| 64 | 285 (283 to 289) | 0.61 (0.60 to 0.62) | 0 (0 to 0) % | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 197.66 (197.52 to 198.47) | 283.21 (279.92 to 285.00) | 0, 0, 0 |
+| 1 | 283 (280 to 288) | 0.90 (0.88 to 0.92) | 0 (0 to 0) % | 0.21 (0.21 to 0.21) | 0 (0 to 0) % | 3.64 (3.54 to 3.68) | 2.95 (2.92 to 3.02) | 0, 0, 0 |
+| 4 | 1,016 (999 to 1,035) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 0.80 (0.80 to 0.80) | 0 (0 to 0) % | 3.04 (3.01 to 3.07) | 3.02 (2.97 to 3.04) | 0, 0, 0 |
+| 16 | 887 (877 to 901) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.03 (1.03 to 1.03) | 0 (0 to 0) % | 8.22 (8.19 to 8.42) | 8.29 (8.22 to 8.33) | 0, 0, 0 |
+| 64 | 850 (845 to 875) | 2.00 (2.00 to 2.00) | 100 (99 to 100) % | 0.98 (0.98 to 0.99) | 0 (0 to 0) % | 83.47 (81.77 to 83.68) | 82.92 (81.77 to 83.53) | 0, 0, 0 |
 
 **Calls in flight.** The fake provider takes 2 seconds to answer and 300 callers wait at the same time.
 
 | Path | Requests/s | p50 ms | p95 ms | Most calls at the provider at once, per run | Failed requests, per run |
 |---|---|---|---|---|---|
-| straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,000) | 2,003 (2,003 to 2,005) | 300, 300, 300 | 0, 0, 0 |
-| through the gateway | 102 (102 to 102) | 2,345 (2,325 to 2,347) | 3,955 (3,955 to 4,000) | 200, 200, 200 | 0, 0, 0 |
+| straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,000) | 2,003 (2,003 to 2,004) | 300, 300, 300 | 0, 0, 0 |
+| through the gateway | 102 (102 to 102) | 2,413 (2,316 to 2,541) | 3,968 (3,962 to 3,999) | 200, 200, 200 | 0, 0, 0 |
 
 **Rate limiter.** A new project each time, with the default limits: a bucket of 10 requests, refilled at 30 a minute. These are counts, so every run is shown.
 
@@ -284,48 +285,95 @@ Measured 2026-12-29 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical
 | refused with 429 | 40 | 40, 40, 40 |
 | answered in any other way | 0 | 0, 0, 0 |
 | requests that reached the provider | 10 | 10, 10, 10 |
-| 5 requests a second for 60 s: sent | 300, give or take 1 | 301, 300, 301 |
-| answered | 40, give or take 1 | 40, 39, 39 |
-| refused with 429 | the rest | 261, 261, 262 |
+| 5 requests a second for 60 s: sent | 300, give or take 1 | 301, 301, 300 |
+| answered | 40, give or take 1 | 40, 40, 39 |
+| refused with 429 | the rest | 261, 261, 261 |
 | answered in any other way | 0 | 0, 0, 0 |
 | 429 answers without a Retry-After header | 0 | 0, 0, 0 |
 | requests k6 could not send on time | 0 | 0, 0, 0 |
-| a second project sending every 3 s meanwhile: answered | all | 20, 20, 20 |
+| a second project sending every 3 s meanwhile: answered | all | 21, 21, 20 |
 | that second project: refused | 0 | 0, 0, 0 |
-| requests that reached the provider, both projects | the two "answered" rows added | 60, 59, 59 |
+| requests that reached the provider, both projects | the two "answered" rows added | 61, 61, 59 |
 
-Time to answer a refused request (429): p50 2.17 (2.00 to 2.37) ms, p95 3.40 (3.00 to 3.62) ms.
+Time to answer a refused request (429): p50 2.13 (2.09 to 2.38) ms, p95 2.67 (2.66 to 3.72) ms.
 
-Source: the files in `loadtest/results/2026-12-29-c3b891e/`.
+Source: the files in `loadtest/results/2026-12-30-9fb5545/`.
 <!-- loadtest-results:end -->
+
+### Before and after the running total
+
+The first run of this test (commit `c3b891e`) found that the budget check stopped
+throughput: on every request it added up the project's usage rows for the month. The
+gateway now keeps a running total per project and month, updated in the transaction that
+writes each usage row, and the check reads that one row. Nothing else in the gateway's
+code changed between the two commits, and the test is the same. The tables are made
+from the two result folders, from `loadtest/`:
+
+```bash
+python3 report.py results/2026-12-30-9fb5545 --before results/2026-12-29-c3b891e --readme ../README.md
+```
+
+<!-- loadtest-comparison:start (written by loadtest/report.py; do not edit by hand) -->
+**Before**: `loadtest/results/2026-12-29-c3b891e/` (commit c3b891e, sources unchanged since that commit, measured 2026-12-29, 3 runs). **After**: `loadtest/results/2026-12-30-9fb5545/` (commit 9fb5545, sources unchanged since that commit, measured 2026-12-30, 3 runs). Both were measured on the same machine with the same kernel, Docker, Java, container limits and images. A cell shows the median of the runs, with the lowest and highest run in brackets.
+
+**Through the gateway.** The fake provider answers at once.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | p99 ms before | p99 ms after |
+|---|---|---|---|---|---|---|
+| 1 | 202 (202 to 203) | 283 (280 to 288) | 4.68 (4.67 to 4.68) | 3.24 (3.19 to 3.29) | 7.09 (6.93 to 7.24) | 5.60 (5.47 to 5.66) |
+| 4 | 345 (341 to 346) | 1,016 (999 to 1,035) | 8.24 (8.16 to 8.25) | 3.03 (2.99 to 3.06) | 46.25 (45.33 to 46.41) | 19.49 (17.30 to 19.89) |
+| 16 | 312 (311 to 312) | 887 (877 to 901) | 80.33 (80.11 to 80.87) | 8.28 (8.21 to 8.36) | 98.17 (97.74 to 98.19) | 74.10 (73.45 to 74.76) |
+| 64 | 285 (283 to 289) | 850 (845 to 875) | 204.06 (203.62 to 204.98) | 83.20 (81.77 to 83.62) | 483.96 (475.17 to 490.79) | 166.60 (161.23 to 167.90) |
+
+**The same steps from the containers' side.** CPUs used of the 2 each container has, in the middle half of the measured time. The last two columns are the p50 of the second half of the measured time divided by the p50 of the first half: 1.0 means that requests did not get slower while the project's usage log grew.
+
+| Callers | Gateway CPUs before | Gateway CPUs after | Database CPUs before | Database CPUs after | Second half / first half before | Second half / first half after |
+|---|---|---|---|---|---|---|
+| 1 | 0.64 (0.63 to 0.64) | 0.90 (0.88 to 0.92) | 0.46 (0.46 to 0.46) | 0.21 (0.21 to 0.21) | 1.1 (1.1 to 1.1) | 0.8 (0.8 to 0.8) |
+| 4 | 0.66 (0.66 to 0.67) | 2.00 (2.00 to 2.00) | 2.00 (2.00 to 2.00) | 0.80 (0.80 to 0.80) | 1.3 (1.2 to 1.3) | 1.0 (1.0 to 1.0) |
+| 16 | 0.64 (0.63 to 0.64) | 2.00 (2.00 to 2.00) | 2.00 (2.00 to 2.00) | 1.03 (1.03 to 1.03) | 5.7 (5.7 to 5.9) | 1.0 (1.0 to 1.0) |
+| 64 | 0.61 (0.60 to 0.62) | 2.00 (2.00 to 2.00) | 2.00 (2.00 to 2.00) | 0.98 (0.98 to 0.99) | 1.4 (1.4 to 1.4) | 1.0 (1.0 to 1.0) |
+
+**Control: straight to the fake provider.** These requests do not pass through the gateway, so a difference here comes from the machine or the moment, not from the gateway.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after |
+|---|---|---|---|---|
+| 1 | 6,421 (6,415 to 6,459) | 5,765 (5,725 to 5,854) | 0.08 (0.08 to 0.08) | 0.09 (0.09 to 0.09) |
+| 4 | 19,637 (19,540 to 19,756) | 17,669 (17,599 to 18,040) | 0.12 (0.11 to 0.12) | 0.13 (0.12 to 0.13) |
+| 16 | 28,279 (28,261 to 28,603) | 24,626 (24,311 to 24,636) | 0.39 (0.39 to 0.39) | 0.45 (0.45 to 0.46) |
+| 64 | 26,784 (25,531 to 27,029) | 22,704 (22,499 to 22,997) | 1.68 (1.65 to 1.76) | 1.96 (1.93 to 1.97) |
+<!-- loadtest-comparison:end -->
 
 ### What this run shows
 
-This is my reading of the run of 2026-12-29 (commit `c3b891e`). Nothing in the gateway
-was changed to improve a number.
+This is my reading of the run of 2026-12-30 (commit `9fb5545`), next to the run before
+it.
 
 - **The rate limiter holds under load.** In every run the counts are the expected ones.
   A refused request never reaches the provider, a second project is not affected by the
   one being refused, and every `429` carries `Retry-After`.
-- **One caller at a time, the gateway adds a few milliseconds** (the first row of "What
-  the gateway adds"). In that time it checks the key, the rate limit and the budget, and
-  writes the usage row.
-- **The database is what stops throughput, not the gateway.** From 4 callers up the
-  database uses all of its 2 CPUs while the gateway uses about a third of its own. More
-  callers then bring no more requests per second, only longer waits. The 16-caller row
-  of "What the gateway adds" is mostly time spent waiting for the database.
-- **The budget check is the likely cause.** At the commit of this run it added up the
-  project's usage rows for the month on every request, so a request cost the database
-  more the more calls the project had already made. The table shows it as the second
-  half of each measured minute being slower than the first. The check has since been
-  changed; see the note under "Known limitations".
-- **The waits at 16 and 64 callers are shaped by the database container's CPU limit.**
+- **One caller at a time, the gateway adds about 3 milliseconds** (the first row of
+  "What the gateway adds"). In that time it checks the key, the rate limit and the
+  budget, and writes the usage row and the total.
+- **From 4 callers up, the gateway answers about three times as many requests per
+  second as before** (the first before/after table). The machine itself was somewhat
+  slower during the second run: the control rows, which do not pass through the
+  gateway, are lower.
+- **Requests no longer get slower as a project's usage log grows.** The second half of
+  each measured minute is as fast as the first. Before, at 16 callers, it took over five
+  times as long.
+- **The gateway's own CPUs are now what stops throughput, not the database.** From 4
+  callers up the gateway uses all of its 2 CPUs, and the database about half of its
+  own. Before, it was the other way round. More callers than 4 bring no more requests
+  per second, only longer waits.
+- **The waits at 16 and 64 callers are shaped by the gateway container's CPU limit.**
   Once the container has used its share of a 100 ms period it is stopped until the next
-  one, and requests wait with it. A database with more CPUs would give other numbers;
-  that was not measured.
+  one, and requests wait with it. A gateway with more CPUs would give other numbers;
+  this test does not measure that.
 - **At most 200 calls are in flight at once.** With a provider that takes 2 seconds and
   300 callers, the provider never held more than 200 calls. That is Tomcat's default
-  number of request threads; the other callers wait for a free one.
+  number of request threads; the other callers wait for a free one. The running total
+  did not change this.
 
 ## Known limitations
 
@@ -351,12 +399,15 @@ when it tries to send the next piece of text. While the model is still reasoning
 is nothing to send, and the provider call goes on. A caller that hangs up on a request
 without `"stream": true` is not noticed at all, and the call runs to its end.
 
-**The load test numbers are older than the budget check.** In the run under
-[Load test](#load-test), every chat request added up the project's usage rows since the
-start of the month, and that was the first thing to run out under load. The check now
-reads one row instead: a running total per project and month, updated in the same
-transaction that writes each usage row. The load test has not been rerun since, so the
-numbers above do not show what that changed.
+**The calls of one project are written one at a time.** Every finished call adds its
+cost to the one row that holds its project's total for the month, and the database lets
+one transaction at a time change a row. When two calls of a project finish together, the
+second waits until the first has committed. In the load test, where up to 64 callers
+share one project, this is not what stops throughput: the gateway uses up its 2 CPUs
+while the database uses about half of its own (see [Load test](#load-test)). It still
+costs something, and more when the gateway has more CPUs. The load test cannot show how
+much, because all its callers share one project. I measured it once by hand; the numbers
+are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 
 **The running total is only as right as the gateway's own writes.** It is added to when
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by

@@ -4,11 +4,17 @@
     python3 report.py results/<date>-<commit>                       writes summary.md there
     python3 report.py results/<date>-<commit> --readme ../README.md also puts it in the README,
                                                                     between the two marker lines
+    python3 report.py results/<later> --before results/<earlier>    also writes comparison.md
+                                                                    there: the two side by side.
+                                                                    With --readme it goes in
+                                                                    the README too, between
+                                                                    its own two marker lines
 
 Every number in the tables is read from the files k6 wrote (run-1/, run-2/, ...). Nothing
 is typed in by hand. With several runs a cell shows the median of the runs, then the lowest
 and the highest run in brackets.
 """
+import argparse
 import json
 import statistics
 import sys
@@ -16,6 +22,8 @@ from pathlib import Path
 
 START = "<!-- loadtest-results:start (written by loadtest/report.py; do not edit by hand) -->"
 END = "<!-- loadtest-results:end -->"
+COMPARISON_START = "<!-- loadtest-comparison:start (written by loadtest/report.py; do not edit by hand) -->"
+COMPARISON_END = "<!-- loadtest-comparison:end -->"
 
 MEASURED = "{scenario:measure}"
 
@@ -28,6 +36,19 @@ def load(results):
     if not runs:
         sys.exit(f"no run-*/ folders in {results}")
     return runs
+
+
+def environment_of(results):
+    """The lines of environment.txt as a dict. Every image gets a key of its own."""
+    environment = {}
+    for line in (results / "environment.txt").read_text().splitlines():
+        if ": " in line:
+            key, text = line.split(": ", 1)
+            if key == "image":
+                name, text = text.split(" ", 1)
+                key = f"image {name}"
+            environment[key] = text
+    return environment
 
 
 def value(run, name, metric, field):
@@ -72,8 +93,7 @@ def latency_row(runs, name, label, callers):
 
 def build(results):
     runs = load(results)
-    environment = dict(
-        line.split(": ", 1) for line in (results / "environment.txt").read_text().splitlines() if ": " in line)
+    environment = environment_of(results)
     config = runs[0]["gateway-c1"]["config"]
     out = []
 
@@ -181,21 +201,111 @@ def build(results):
     return "\n\n".join(out) + "\n"
 
 
+def compare(earlier, later):
+    """The steps through the gateway of two load tests, side by side."""
+    before, after = load(earlier), load(later)
+    before_environment, after_environment = environment_of(earlier), environment_of(later)
+    out = []
+
+    def described(results, environment, runs):
+        return (f"`loadtest/{results}/` ({environment['gateway']}, measured {environment['date (UTC)'][:10]}, "
+                f"{len(runs)} {'run' if len(runs) == 1 else 'runs'})")
+
+    # What could make two load tests differ apart from the gateway's own code.
+    same_setup = ("cpu", "memory", "kernel", "docker", "gateway jvm", "limits")
+    keys = [key for key in before_environment if key in same_setup or key.startswith("image ")]
+    keys += [key for key in after_environment if key.startswith("image ") and key not in keys]
+    different = [f"{key} ({before_environment.get(key, 'not recorded')} before, "
+                 f"{after_environment.get(key, 'not recorded')} after)"
+                 for key in keys if before_environment.get(key) != after_environment.get(key)]
+    timing = ("warmupSeconds", "measuredSeconds")
+    if any(before[0]["gateway-c1"]["config"][key] != after[0]["gateway-c1"]["config"][key] for key in timing):
+        different.append("the seconds of warm-up or of measurement")
+    out.append(f"**Before**: {described(earlier, before_environment, before)}. "
+               f"**After**: {described(later, after_environment, after)}. "
+               + ("Both were measured on the same machine with the same kernel, Docker, Java, container limits "
+                  "and images." if not different else "The two differ in more than the gateway: "
+                  + "; ".join(different) + ".")
+               + " A cell shows the median of the runs, with the lowest and highest run in brackets.")
+
+    callers_steps = (1, 4, 16, 64)
+
+    def both(numbers, digits=0, unit=""):
+        """Two cells, before and after. The argument works out one number from one run."""
+        return [cell([numbers(run) for run in runs], digits) + unit for runs in (before, after)]
+
+    def duration(name, field):
+        return lambda run: value(run, name, "http_req_duration" + MEASURED, field)
+
+    out.append("**Through the gateway.** The fake provider answers at once.")
+    rows = []
+    for callers in callers_steps:
+        name = f"gateway-c{callers}"
+        rows.append([str(callers)] + both(lambda run: per_second(run, name))
+                    + both(duration(name, "med"), 2) + both(duration(name, "p(99)"), 2))
+    out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after",
+                      "p99 ms before", "p99 ms after"], rows))
+
+    out.append("**The same steps from the containers' side.** CPUs used of the 2 each container has, in the "
+               "middle half of the measured time. The last two columns are the p50 of the second half of the "
+               "measured time divided by the p50 of the first half: 1.0 means that requests did not get slower "
+               "while the project's usage log grew.")
+    rows = []
+    for callers in callers_steps:
+        name = f"gateway-c{callers}"
+
+        def cpus(container):
+            return lambda run: run[name + ".cpu"][container]["cpuSeconds"] / run[name + ".cpu"][container]["seconds"]
+
+        def slowdown(run):
+            return (value(run, name, "measure_second_half_duration", "med")
+                    / value(run, name, "measure_first_half_duration", "med"))
+
+        rows.append([str(callers)] + both(cpus("gateway"), 2) + both(cpus("database"), 2) + both(slowdown, 1))
+    out.append(table(["Callers", "Gateway CPUs before", "Gateway CPUs after", "Database CPUs before",
+                      "Database CPUs after", "Second half / first half before", "Second half / first half after"],
+                     rows))
+
+    out.append("**Control: straight to the fake provider.** These requests do not pass through the gateway, so "
+               "a difference here comes from the machine or the moment, not from the gateway.")
+    rows = []
+    for callers in callers_steps:
+        name = f"direct-c{callers}"
+        rows.append([str(callers)] + both(lambda run: per_second(run, name)) + both(duration(name, "med"), 2))
+    out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after"], rows))
+
+    return "\n\n".join(out) + "\n"
+
+
+def put_in_readme(readme, start, end, text, what):
+    """Replaces what is between two marker lines of the README."""
+    content = readme.read_text()
+    if start not in content or end not in content:
+        sys.exit(f"{readme} has no marker lines for the {what}; the README is unchanged")
+    before, rest = content.split(start, 1)
+    after = rest.split(end, 1)[1]
+    readme.write_text(before + start + "\n" + text + end + after)
+
+
 def main():
-    if len(sys.argv) not in (2, 4) or (len(sys.argv) == 4 and sys.argv[2] != "--readme"):
-        sys.exit(__doc__)
-    results = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description="Turns the result files of a load test into tables.")
+    parser.add_argument("results", type=Path, help="a results folder, as run.sh wrote it")
+    parser.add_argument("--before", type=Path, help="an earlier results folder to compare with")
+    parser.add_argument("--readme", type=Path, help="the README to put the tables in")
+    arguments = parser.parse_args()
+
+    results = arguments.results
     summary = build(results)
     (results / "summary.md").write_text(summary)
-    if len(sys.argv) == 4:
-        readme = Path(sys.argv[3])
-        text = readme.read_text()
-        if START not in text or END not in text:
-            sys.exit(f"{readme} has no marker lines for the results; summary.md is written, the README is unchanged")
-        before, rest = text.split(START, 1)
-        after = rest.split(END, 1)[1]
+    comparison = None
+    if arguments.before:
+        comparison = compare(arguments.before, results)
+        (results / "comparison.md").write_text(comparison)
+    if arguments.readme:
         source = f"Source: the files in `loadtest/{results}/`.\n"
-        readme.write_text(before + START + "\n" + summary + "\n" + source + END + after)
+        put_in_readme(arguments.readme, START, END, summary + "\n" + source, "results")
+        if comparison:
+            put_in_readme(arguments.readme, COMPARISON_START, COMPARISON_END, comparison, "comparison")
 
 
 if __name__ == "__main__":
