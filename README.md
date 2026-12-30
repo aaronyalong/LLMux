@@ -419,11 +419,15 @@ it.
 - **200 is no longer the most calls in flight.** With 300 callers the provider now holds
   300 calls at once where it held 200, and the gateway passes on all 150 requests a
   second that the provider can answer. With 2,000 callers it holds 2,000.
-- **At 2,000 calls in flight the gateway is at the end of its container.** It passes on
-  about 800 requests a second where the provider alone answers 1,000, it is paused in
-  about half of all periods for having used its 2 CPUs, and its memory stands at the
-  container's limit. The kernel did not kill it in any run. This test does not go
-  higher, so it does not show where it breaks.
+- **At 2,000 calls in flight the gateway needs more memory than its container has.** It
+  passes on about 800 requests a second where the provider alone answers 1,000, it is
+  paused in about half of all periods for having used its 2 CPUs, and its memory stands
+  at the container's limit. The kernel did not kill it in any run, but that says less
+  than it seems to. Docker lets this container swap, and the run did not record whether
+  it did. When I ran the step again by hand, it did: the kernel was moving the gateway's
+  memory to disk to keep it at the limit. On a host without swap the gateway would
+  probably be killed instead; I have not tested that. This test does not go higher, so
+  it does not show where the gateway breaks.
 - **This run cannot say whether virtual threads changed throughput.** With a provider
   that answers at once, the gateway did a quarter to a half more requests per second
   than in the run before. But the control rows, which do not pass through the gateway,
@@ -480,10 +484,13 @@ hand in the database leaves the total as it was, and nothing recomputes it.
 (`spring.threads.virtual.enabled`), so how many calls can wait for a provider at once is
 bounded by the gateway's memory and CPUs, not by a setting. In the load test, with 1 GB
 for the gateway's container, 2,000 calls in flight brought its memory to the container's
-limit (see [Load test](#load-test)). It was not killed there, and the test does not go
-higher. Enough callers at the same moment can therefore use up the memory the gateway
-has. A project's rate limit and budget still apply to each request. A configurable cap
-on calls in flight is planned as the next phase.
+limit (see [Load test](#load-test)). It was not killed there, but it was not within its
+limit either: Docker lets that container swap, and a check by hand after the run showed
+the kernel moving the gateway's memory to disk at that load. The run itself did not
+record swap, so the tables have no figure for it. Enough callers at the same moment can
+therefore use up the memory the gateway has. A project's rate limit and budget still
+apply to each request. A configurable cap on calls in flight is planned as the next
+phase, with a load test that does not allow the swap.
 
 **The limit of HTTP/2 on calls to the Claude API is untested.** The gateway's HTTP
 client speaks HTTP/2 when the server offers it, and then sends all its calls over one

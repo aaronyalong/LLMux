@@ -1044,3 +1044,82 @@ with `run.sh` as it is; step 2 adds a 2,000-caller step that is.
   average.
 - `memory.current` of a JVM's container says how close the container is to its limit,
   not how much the application needs: the heap grows to its maximum and stays there.
+
+## Phase 10: a cap on calls in flight (started 2026-12-30)
+
+### Before the change: what the gateway's memory is made of
+
+**Measured by hand, once per level**, on a throwaway copy of the load test's stack, same
+limits (2 CPUs, 1 GB), provider taking 2 seconds. The JVM was started with native memory
+tracking and a garbage-collection log, and read with `jcmd` from a JDK mounted into the
+container. Not repeatable with `run.sh` as it is; the load-test step of this phase makes
+swap and the limit part of every run.
+
+| Calls in flight | Live heap, MiB | Container memory, MiB | Swapped out, MiB | Stopped for collection | Requests/s, of what the provider can answer |
+|---|---|---|---|---|---|
+| idle | about 50 | 430 | 0 | | |
+| 300 | 95 | 577 | not read | 2 % | 150 of 150 |
+| 1,000 | 211 | 873 to 888 | 0 | 8 % | 485 of 500 |
+| 2,000 | 347 | 1,019 to 1,022 | 68 to 96 | 17 % | 848 of 1,000 |
+| 4,000 | 549 | 988 to 1,011 | 143 to 149, peak 229 | 44 % | 577 of 2,000 |
+
+- "Live heap" is what a full collection leaves, the median of those in the step. It
+  rises by about 0.15 MiB for each call in flight, from 300 calls to 4,000.
+- "Stopped for collection" is the sum of the collector's pauses over 40 seconds in the
+  middle of the step.
+- At 1,000 calls the container never reached its limit (the kernel's count of that is
+  0). During the 2,000-caller step it reached it 514 times, during the 4,000-caller step
+  about 5,200 times more.
+- At 4,000 callers the provider saw 3,880 calls at once, p50 was 7.3 seconds, and full
+  collections ran back to back, about half a second each. Nothing was killed and no
+  request failed.
+- The test's calls are as small as calls get: the message is "Hello" and the answer is
+  short.
+
+**Found**
+- The gateway was swapping at 2,000 callers. Docker gives a container with a memory
+  limit the same amount again as swap unless told otherwise, and my machine has swap.
+  The committed run (`92a3e6d`) recorded memory and kills, not swap, so "at the limit
+  and not killed" left out why.
+- Why the container reaches its limit at all: the heap may grow to 768 MiB (the
+  Dockerfile's 75 % of 1 GB), and the JVM had 262 to 292 MiB outside the heap
+  (metaspace 101, compiled code 60, symbols 42, thread stacks 5 to 40, and smaller
+  parts), plus 5 to 34 MiB the kernel counts for the container. A full heap and the rest
+  do not fit in 1,024 MiB.
+- With 2 CPUs and 1 GB the JVM picks the serial collector by itself. A full collection
+  stops every thread: about 0.1 seconds with 95 MiB live, 0.4 with 350.
+- `ChatRequest.message` has no size limit, so what one call holds is not bounded.
+- The key check is a database query for every request, a refused one included.
+
+**Decisions** (approved before the change)
+- The cap is a semaphore in the gateway's own memory. A full gateway refuses at once
+  with 503, `Retry-After: 1` and the code `at_capacity`; nothing queues.
+- It sits after the key check and before the rate limit and the budget, so a refusal
+  costs one key lookup and does not spend the caller's rate-limit token.
+- A streamed call takes its slot over from the request and gives it back when the
+  stream ends, on the stream's own thread.
+- Default 500: half of 1,000, the highest level measured that stayed under the limit
+  without swap, because real calls are larger than the test's. Not yet measured at 500.
+- The load test forbids swap for the gateway and records it, then a full rerun.
+- The heap's share goes from 75 % to 60 % in a step of its own, before the rerun.
+- A size limit on messages is not part of this phase; it becomes a known limitation.
+
+### Step 1: the README corrected
+
+**Decisions**
+- Two passages said that the gateway's memory stood at the limit at 2,000 callers and
+  that it was not killed. Both now say that the container may swap, that the run did
+  not record it, and that a check by hand showed it swapping.
+- No figure for swap in the README: the hand measurement is not a run that can be
+  repeated from the repository. The figures are in the table above.
+- The tables and the line under them that `report.py` writes are unchanged.
+
+**Learned**
+- "Not killed" is only evidence of staying within a memory limit when the container
+  cannot swap. Read `memory.swap.current` and the `max` count in `memory.events` next
+  to `memory.current`.
+- The last entry's lesson needs a correction: the heap does not always grow to its
+  maximum. It grows to roughly two and a half times what is live (here: 239 MiB of heap
+  at 300 calls, 530 at 1,000) and reaches the maximum only when that much is needed.
+- A measurement that ends in a reassuring word deserves one more question: what would
+  have happened otherwise, and was that possible here?
