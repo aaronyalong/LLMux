@@ -12,6 +12,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
+import com.aaronyalong.llmux.budget.BudgetProperties;
 import com.aaronyalong.llmux.inflight.CallsInFlightProperties;
 import com.aaronyalong.llmux.ratelimit.RateLimitProperties;
 import com.aaronyalong.llmux.ratelimit.RateLimitProperties.OnRedisFailure;
@@ -35,7 +36,7 @@ class SettingsFromVariablesTests {
 
 	private static final Map<String, Object> VARIABLES = Map.of("LLMUX_RATE_LIMIT_BURST", "3",
 			"LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE", "7", "LLMUX_RATE_LIMIT_ON_REDIS_FAILURE", "deny",
-			"LLMUX_CALLS_IN_FLIGHT_MAX", "9");
+			"LLMUX_BUDGET_DEFAULT_MONTHLY_USD", "2.50", "LLMUX_CALLS_IN_FLIGHT_MAX", "9");
 
 	private final ApplicationContextRunner configurationOnly = new ApplicationContextRunner()
 		.withInitializer(new ConfigDataApplicationContextInitializer());
@@ -44,12 +45,17 @@ class SettingsFromVariablesTests {
 		return Binder.get(environment).bind("llmux.rate-limit", RateLimitProperties.class).get();
 	}
 
+	private static BudgetProperties budget(Environment environment) {
+		return Binder.get(environment).bind("llmux.budget", BudgetProperties.class).get();
+	}
+
 	private static CallsInFlightProperties callsInFlight(Environment environment) {
 		return Binder.get(environment).bind("llmux.calls-in-flight", CallsInFlightProperties.class).get();
 	}
 
 	private static void assertTheVariablesTookEffect(Environment environment) {
 		assertThat(rateLimit(environment)).isEqualTo(new RateLimitProperties(3, 7, OnRedisFailure.DENY));
+		assertThat(budget(environment).defaultMonthlyUsd()).isEqualByComparingTo("2.50");
 		assertThat(callsInFlight(environment)).isEqualTo(new CallsInFlightProperties(9));
 	}
 
@@ -58,6 +64,7 @@ class SettingsFromVariablesTests {
 		configurationOnly.run(context -> {
 			assertThat(rateLimit(context.getEnvironment()))
 				.isEqualTo(new RateLimitProperties(10, 30, OnRedisFailure.ALLOW));
+			assertThat(budget(context.getEnvironment()).defaultMonthlyUsd()).isEqualByComparingTo("5.00");
 			assertThat(callsInFlight(context.getEnvironment())).isEqualTo(new CallsInFlightProperties(500));
 		});
 	}

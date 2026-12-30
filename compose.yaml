@@ -35,6 +35,7 @@ services:
       LLMUX_RATE_LIMIT_BURST:
       LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE:
       LLMUX_RATE_LIMIT_ON_REDIS_FAILURE:
+      LLMUX_BUDGET_DEFAULT_MONTHLY_USD:
       LLMUX_CALLS_IN_FLIGHT_MAX:
     extra_hosts:
       # Gives this machine a name inside the container. Only the Ollama fallback uses it.

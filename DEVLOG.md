@@ -1231,3 +1231,19 @@ swap and the limit part of every run.
   "pass it on if it is set", and an unset one does not reach the container at all.
 - `MaxRAMPercentage` is a share of the container's limit, not of what is free in it.
   What the JVM needs outside the heap has to fit in the rest.
+
+### Step 3b: the budget default as a variable
+
+**Decisions**
+- `LLMUX_BUDGET_DEFAULT_MONTHLY_USD` sets `llmux.budget.default-monthly-usd`, in the same
+  way as the other four: a placeholder in `application.properties`, the name without a
+  value in `compose.yaml`, a commented-out line in `.env.example`, the README table, and
+  Surefire's list. Every row of the "Limits and budgets" table now has a variable.
+
+**Checked**
+- `./mvnw test`: 359 tests, the same number. `SettingsFromVariablesTests` now reads the
+  budget default in its three tests as well; with the budget's placeholder taken out,
+  the one for the `.env` file fails.
+- By hand, the real `compose.yaml` with a made-up `.env` that sets only the budget
+  variable: the container gets it, and the others are not set in it.
+- Not checked in a running container. The image was not rebuilt for this step.

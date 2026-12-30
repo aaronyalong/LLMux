@@ -116,6 +116,7 @@
 						<excludedEnvironmentVariable>ANTHROPIC_API_KEY</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>SERVER_PORT</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_ADMIN_TOKEN</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>LLMUX_BUDGET_DEFAULT_MONTHLY_USD</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_CALLS_IN_FLIGHT_MAX</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_CLAUDE_BASE_URL</excludedEnvironmentVariable>
 						<excludedEnvironmentVariable>LLMUX_DB_PASSWORD</excludedEnvironmentVariable>

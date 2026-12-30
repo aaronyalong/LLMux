@@ -182,13 +182,13 @@ Without `"stream": true` nothing changes: the reply is one JSON object.
 | Burst of requests per project | 10 | `llmux.rate-limit.burst` | `LLMUX_RATE_LIMIT_BURST` |
 | Refill rate per project | 30 per minute | `llmux.rate-limit.requests-per-minute` | `LLMUX_RATE_LIMIT_REQUESTS_PER_MINUTE` |
 | When Redis cannot be reached | `allow` | `llmux.rate-limit.on-redis-failure` | `LLMUX_RATE_LIMIT_ON_REDIS_FAILURE` |
-| Monthly budget per project | $5.00 | `llmux.budget.default-monthly-usd` | none |
+| Monthly budget per project | $5.00 | `llmux.budget.default-monthly-usd` | `LLMUX_BUDGET_DEFAULT_MONTHLY_USD` |
 | Chat calls in flight, all projects together | 500 | `llmux.calls-in-flight.max` | `LLMUX_CALLS_IN_FLIGHT_MAX` |
 
 A project can be given its own burst, refill rate and budget with
 `PUT /admin/projects/{id}/limits`. The other two are for the whole gateway.
 
-A setting that has a variable can be changed without touching `application.properties`:
+Each of these can be changed with its variable, without touching `application.properties`:
 
 - Put the variable in `.env`, as `.env.example` shows. Both ways of running the gateway
   read it: `./mvnw spring-boot:run` directly, and `docker compose --profile app`, which
