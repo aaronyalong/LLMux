@@ -15,8 +15,9 @@ import jakarta.persistence.Table;
  * month. It is always the sum of the project's usage rows for that month, because
  * {@link UsageWriter} adds to it in the transaction that inserts the usage row.
  *
- * <p>The entity is only read. The total is changed by one SQL statement in
- * {@link MonthlySpendRepository}, never by loading this object and saving it again.
+ * <p>The entity is only read: the budget check loads it by its key. The total is
+ * changed by one SQL statement in {@link MonthlySpendRepository}, never by loading this
+ * object and saving it again.
  */
 @Entity
 @Table(name = "project_monthly_spend")

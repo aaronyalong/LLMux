@@ -815,3 +815,42 @@ copy of the load-test stack, 16 callers; not part of the repeatable run)
   has run in a transaction that is still open.
 - `TRUNCATE` refuses a table that another table references unless that table is named
   in the same statement, so the new table had to join every test's clean-up.
+
+### Step 2: the budget check reads the total
+
+**Decisions**
+- `BudgetService.spentThisMonth` reads the project's row of `project_monthly_spend` for
+  the current UTC month by its primary key (`findById` with a `MonthlySpendId`). No row
+  means the project has not made a call this month, and the answer is 0.
+- The budget check and the admin endpoint's `spentThisMonthUsd` both go through that one
+  method, so both changed together.
+- `UsageRecordRepository.sumCostSince` is removed. Nothing in the application adds up
+  usage rows any more.
+- The index `usage_log (project_id, created_at)` from V5 stays. The application no
+  longer needs it, but looking through one project's usage by hand does.
+- README: the limitation "the budget check gets slower through the month" is gone. In
+  its place is a note that the load test numbers are from before this change, until the
+  rerun in step 3, and a new limitation: nothing recomputes the total if usage rows are
+  changed by hand.
+
+**Checked** (repeatable: `./mvnw test`; 323 tests)
+- `BudgetServiceTests`, with a fixed `Clock` and totals written without usage rows: no
+  row is 0; the last nanosecond of November, both ends of December and the first instant
+  of January each read their own month; another project's total does not count; a usage
+  row without a total counts for nothing; a cost added after a read is seen by the next
+  read; 4.99999999 of a 5.00 budget passes and 5.00000000 is refused.
+- The budget and admin tests from earlier phases pass unchanged.
+- Each of these changes made a test fail, and was then undone: last month's row instead
+  of this month's; the machine's clock instead of the `Clock` bean; refusing only above
+  the budget instead of at it.
+
+**Learned**
+- `findById` works with a key of two columns: the argument is the key class.
+- A `@Modifying` query from a repository interface does not start a transaction of its
+  own. Called outside one it fails with "No active transaction for update or delete
+  query". In the application `UsageWriter` supplies the transaction; my first version of
+  the new test called it without one.
+- With `spring.jpa.open-in-view=false` and no transaction around the budget check, each
+  `findById` goes to the database. Inside one transaction a second `findById` of the same
+  key would return the object loaded the first time, without asking the database, even
+  if an SQL statement had changed the row in between.

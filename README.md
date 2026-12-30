@@ -314,10 +314,11 @@ was changed to improve a number.
   database uses all of its 2 CPUs while the gateway uses about a third of its own. More
   callers then bring no more requests per second, only longer waits. The 16-caller row
   of "What the gateway adds" is mostly time spent waiting for the database.
-- **The budget check is the likely cause.** It adds up the project's usage rows for the
-  month on every request, so a request costs the database more the more calls the
-  project has already made. The table shows it as the second half of each measured
-  minute being slower than the first. See "Known limitations".
+- **The budget check is the likely cause.** At the commit of this run it added up the
+  project's usage rows for the month on every request, so a request cost the database
+  more the more calls the project had already made. The table shows it as the second
+  half of each measured minute being slower than the first. The check has since been
+  changed; see the note under "Known limitations".
 - **The waits at 16 and 64 callers are shaped by the database container's CPU limit.**
   Once the container has used its share of a 100 ms period it is stopped until the next
   one, and requests wait with it. A database with more CPUs would give other numbers;
@@ -350,10 +351,16 @@ when it tries to send the next piece of text. While the model is still reasoning
 is nothing to send, and the provider call goes on. A caller that hangs up on a request
 without `"stream": true` is not noticed at all, and the call runs to its end.
 
-**The budget check gets slower through the month.** Every chat request adds up the
-project's usage rows since the start of the month. The more calls a project has made
-that month, the longer that takes, and under load it is the first thing to run out
-(see [Load test](#load-test)). There is no running total yet.
+**The load test numbers are older than the budget check.** In the run under
+[Load test](#load-test), every chat request added up the project's usage rows since the
+start of the month, and that was the first thing to run out under load. The check now
+reads one row instead: a running total per project and month, updated in the same
+transaction that writes each usage row. The load test has not been rerun since, so the
+numbers above do not show what that changed.
+
+**The running total is only as right as the gateway's own writes.** It is added to when
+the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
+hand in the database leaves the total as it was, and nothing recomputes it.
 
 **At most 200 calls are in flight at once.** Each call holds one of Tomcat's 200 request
 threads while the provider works. Further callers wait for a free thread.

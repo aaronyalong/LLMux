@@ -2,18 +2,17 @@ package com.aaronyalong.llmux.budget;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.usage.MonthlySpend;
-import com.aaronyalong.llmux.usage.UsageRecordRepository;
+import com.aaronyalong.llmux.usage.MonthlySpendId;
+import com.aaronyalong.llmux.usage.MonthlySpendRepository;
 
 /**
- * Monthly budgets. What a project has spent is read here as the sum of that project's
- * usage rows for the month, on every request. That gets slower as the rows pile up.
- * A running total is kept in {@code project_monthly_spend} since migration V8
- * ({@link MonthlySpend}); this class does not read it yet.
+ * Monthly budgets. What a project has spent this month is one row of
+ * {@code project_monthly_spend} ({@link MonthlySpend}), read by its primary key on every
+ * request. The row is kept up to date by the transaction that writes each usage row, so
+ * the read costs the same on the last day of the month as on the first.
  *
  * <p>The check runs before the provider is called, when the cost of the new call is
  * not known yet. A project can therefore go over its budget by the cost of the calls
@@ -21,14 +20,14 @@ import com.aaronyalong.llmux.usage.UsageRecordRepository;
  */
 public class BudgetService {
 
-	private final UsageRecordRepository usageRecords;
+	private final MonthlySpendRepository monthlySpend;
 
 	private final BudgetProperties props;
 
 	private final Clock clock;
 
-	public BudgetService(UsageRecordRepository usageRecords, BudgetProperties props, Clock clock) {
-		this.usageRecords = usageRecords;
+	public BudgetService(MonthlySpendRepository monthlySpend, BudgetProperties props, Clock clock) {
+		this.monthlySpend = monthlySpend;
 		this.props = props;
 		this.clock = clock;
 	}
@@ -38,10 +37,14 @@ public class BudgetService {
 		return (project.getMonthlyBudgetUsd() != null) ? project.getMonthlyBudgetUsd() : props.defaultMonthlyUsd();
 	}
 
-	/** The cost of the project's calls since the first day of this month, 00:00 UTC. */
+	/**
+	 * The cost of the project's calls since the first day of this month, 00:00 UTC. A
+	 * project gets its row for a month with its first call of that month; until then
+	 * there is none, and it has spent nothing.
+	 */
 	public BigDecimal spentThisMonth(long projectId) {
-		Instant monthStart = MonthlySpend.monthOf(clock.instant()).atStartOfDay().toInstant(ZoneOffset.UTC);
-		return usageRecords.sumCostSince(projectId, monthStart);
+		MonthlySpendId thisMonth = new MonthlySpendId(projectId, MonthlySpend.monthOf(clock.instant()));
+		return monthlySpend.findById(thisMonth).map(MonthlySpend::getCostUsd).orElse(BigDecimal.ZERO);
 	}
 
 	/** @throws BudgetExceededException when the project has spent its budget or more */
