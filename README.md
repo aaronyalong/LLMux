@@ -19,6 +19,8 @@ This is a personal learning project and a work in progress.
 - Requires a valid key on every chat request (`Authorization: Bearer <key>`).
 - Limits each project's request rate with a token bucket kept in Redis.
 - Limits each project's spending with a monthly budget in US dollars.
+- Works on at most a set number of chat calls at the same time, and refuses the rest
+  with `503` until one ends.
 - Logs every answered call: project, key, model, tokens, cost and duration.
 - Has admin endpoints, behind an admin token, to create projects, issue and revoke
   keys, and set a project's budget and rate limit.
@@ -157,7 +159,7 @@ data: {"provider":"claude","model":"claude-opus-5-6","stopReason":"end_turn","us
 - A stream ends with one `done` or one `error`. A stream that ends with neither was cut
   off, and the text received so far is not a complete answer.
 - A request that fails before the stream starts gets an ordinary HTTP error: `400`,
-  `401`, `402`, `429` and so on. Once the stream has started the status is already `200`, so a
+  `401`, `402`, `429`, `503` and so on. Once the stream has started the status is already `200`, so a
   later failure can only be told as an `error` event. Its `status` field is the status
   the failure would have had.
 - Retries and fallback happen only until the first text has been sent. After that a
@@ -166,6 +168,8 @@ data: {"provider":"claude","model":"claude-opus-5-6","stopReason":"end_turn","us
 - Only the reply is streamed, not the model's reasoning, so there can be a pause before
   the first `delta`.
 - One stream is one request for the rate limit. Its usage is logged when it ends.
+- One stream is one call in flight for as long as it is open (see
+  [Limits and budgets](#limits-and-budgets)).
 - When the caller closes the connection, the gateway stops the provider call. It
   notices this when it next has text to send.
 
@@ -178,8 +182,10 @@ Without `"stream": true` nothing changes: the reply is one JSON object.
 | Burst of requests per project | 10 | `llmux.rate-limit.burst` |
 | Refill rate per project | 30 per minute | `llmux.rate-limit.requests-per-minute` |
 | Monthly budget per project | $5.00 | `llmux.budget.default-monthly-usd` |
+| Chat calls in flight, all projects together | 500 | `llmux.calls-in-flight.max` |
 
-A project can be given its own values with `PUT /admin/projects/{id}/limits`.
+A project can be given its own values for the first three with
+`PUT /admin/projects/{id}/limits`. The fourth is one number for the whole gateway.
 
 Over the rate limit, a request gets `429` with a `Retry-After` header. Over the budget,
 it gets `402`. The budget month is the calendar month in UTC.
@@ -192,6 +198,35 @@ A call answered by a provider under `llmux.pricing.free-providers` costs $0. It 
 still logged with its tokens, and it still counts against the rate limit. A project
 that is over its budget gets `402` for every chat call. It is not served by the free
 provider instead.
+
+**When the gateway is full.** A chat call is in flight from the moment the gateway
+accepts it until its answer is complete, and a streamed call until its stream ends. When
+as many are in flight as `llmux.calls-in-flight.max` allows, the next one is refused at
+once. Nothing waits in a queue.
+
+```
+HTTP/1.1 503
+Retry-After: 1
+Content-Type: application/problem+json
+
+{"status": 503, "code": "at_capacity", "detail": "The gateway is handling as many calls as it is set to. Try again shortly.", ...}
+```
+
+- The gateway has other `503`s, with other codes. This one is `at_capacity`.
+- **Add a random delay before you retry.** `Retry-After` is the same second for every
+  caller, because the gateway cannot know when a call will end. Callers that all wait
+  exactly that long come back at the same moment and are refused together again. Wait
+  the second plus a random part of another one.
+- A caller that asked for a stream gets this as an HTTP error too, not as an event.
+- The refused call does not count against its project's rate limit.
+- The key is checked first, the free slot second, the rate limit and the budget after
+  that. So a caller without a valid key gets `401` also when the gateway is full. A
+  project that is over its rate limit or its budget gets `503` while the gateway is
+  full, and `429` or `402` once it is not.
+- `/ping` and the admin endpoints are not counted and are never refused for this.
+- The setting must be 1 or more, or the gateway does not start.
+- While the gateway is refusing calls it logs a warning with their count, at most every
+  10 seconds.
 
 ## Load test
 
@@ -480,17 +515,28 @@ are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
 hand in the database leaves the total as it was, and nothing recomputes it.
 
-**Nothing caps the calls in flight.** Every request has a virtual thread of its own
-(`spring.threads.virtual.enabled`), so how many calls can wait for a provider at once is
-bounded by the gateway's memory and CPUs, not by a setting. In the load test, with 1 GB
-for the gateway's container, 2,000 calls in flight brought its memory to the container's
-limit (see [Load test](#load-test)). It was not killed there, but it was not within its
-limit either: Docker lets that container swap, and a check by hand after the run showed
-the kernel moving the gateway's memory to disk at that load. The run itself did not
-record swap, so the tables have no figure for it. Enough callers at the same moment can
-therefore use up the memory the gateway has. A project's rate limit and budget still
-apply to each request. A configurable cap on calls in flight is planned as the next
-phase, with a load test that does not allow the swap.
+**The load test's numbers predate the cap on calls in flight.** The run under
+[Load test](#load-test) is of commit `92a3e6d`, which had no cap. There, with 1 GB for
+the gateway's container, 2,000 calls in flight brought its memory to the container's
+limit. It was not killed, but it was not within its limit either: Docker lets that
+container swap, and a check by hand after the run showed the kernel moving the gateway's
+memory to disk at that load. The run itself did not record swap, so the tables have no
+figure for it. The cap now keeps that step at 500 calls in flight. How much memory the
+gateway uses at 500 has not been measured yet: the default is half of 1,000, the highest
+number I measured by hand at which the container stayed within its limit without
+swapping (`DEVLOG.md`, Phase 10). A rerun with the cap, in a container that may not
+swap, is the last step of this phase.
+
+**The cap on calls in flight is one number for all projects.** A project whose rate
+limit lets it start enough calls can hold every slot, and the other projects are then
+refused with `503` until some of its calls end. There is no share per project.
+
+**A message has no size limit.** The cap bounds how many calls are in flight, not how
+much memory they hold. A call holds its message and its answer in memory until it is
+over, and the gateway accepts a `message` of any length. The default of 500 comes from
+measurements with the smallest calls there are (the message is "Hello", the answer is
+short), so 500 calls with long messages can need more memory than the gateway has. A
+size limit is a later step.
 
 **The limit of HTTP/2 on calls to the Claude API is untested.** The gateway's HTTP
 client speaks HTTP/2 when the server offers it, and then sends all its calls over one

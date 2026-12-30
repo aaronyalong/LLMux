@@ -31,6 +31,7 @@ import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.error.ProviderException;
 import com.aaronyalong.llmux.error.ProviderException.Kind;
+import com.aaronyalong.llmux.inflight.CallsInFlightConfig;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.provider.ChatListener;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -44,10 +45,12 @@ import com.aaronyalong.llmux.usage.UsageRecorder;
  * the exception handler do. No database is started here: the mocked ApiKeyService knows
  * one key.
  *
- * <p>A slice does not pick up {@code @Service} classes, so ChatStreamer is imported by name.
+ * <p>A slice does not pick up {@code @Service} classes, so ChatStreamer is imported by
+ * name. CallsInFlightConfig is imported too: the controller needs the slot its interceptor
+ * takes for each request. With the default of 500 slots it refuses nothing here.
  */
 @WebMvcTest(ChatController.class)
-@Import({ SecurityConfig.class, ChatStreamer.class })
+@Import({ SecurityConfig.class, ChatStreamer.class, CallsInFlightConfig.class })
 class ChatControllerTests {
 
 	private static final String KEY = "llmux_a-key-for-these-tests";

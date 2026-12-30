@@ -20,6 +20,7 @@ import com.aaronyalong.llmux.chat.ChatStreamEvents.Delta;
 import com.aaronyalong.llmux.chat.ChatStreamEvents.Done;
 import com.aaronyalong.llmux.error.ApiExceptionHandler;
 import com.aaronyalong.llmux.error.ProviderException;
+import com.aaronyalong.llmux.inflight.CallsInFlight.Slot;
 import com.aaronyalong.llmux.provider.ProviderChain;
 import com.aaronyalong.llmux.provider.StreamInterruptedException;
 import com.aaronyalong.llmux.usage.UsageRecorder;
@@ -59,13 +60,24 @@ class ChatStreamer {
 	}
 
 	/**
+	 * @param slot the request's place among the calls in flight. The stream takes it over:
+	 * it is given back when the stream ends, not when the request thread returns.
 	 * @return the open response. Events are written to it after this method has returned.
 	 */
-	SseEmitter start(ApiKey apiKey, String message) {
+	SseEmitter start(ApiKey apiKey, String message, Slot slot) {
 		// 0 = the web server never times the response out. A stream ends when the provider
 		// call ends, and that has timeouts of its own.
 		SseEmitter emitter = new SseEmitter(0L);
-		workers.execute(() -> run(emitter, apiKey, message));
+		slot.takeOver();
+		try {
+			workers.execute(() -> run(emitter, apiKey, message, slot));
+		}
+		catch (RuntimeException | Error neverStarted) {
+			// For example while the application is stopping, when the executor takes no more
+			// work. Nothing will run that could give the slot back, so it is done here.
+			slot.giveBack();
+			throw neverStarted;
+		}
 		return emitter;
 	}
 
@@ -77,9 +89,21 @@ class ChatStreamer {
 
 	/**
 	 * The whole life of one stream. However it ends, a usage row is written if a provider
-	 * produced part of an answer, and nothing is thrown: there is nobody above to catch it.
+	 * produced part of an answer, the slot is given back, and nothing is thrown: there is
+	 * nobody above to catch it.
 	 */
-	private void run(SseEmitter emitter, ApiKey apiKey, String message) {
+	private void run(SseEmitter emitter, ApiKey apiKey, String message, Slot slot) {
+		try {
+			stream(emitter, apiKey, message);
+		}
+		finally {
+			// In a finally of its own, around everything else: a slot that is not given back
+			// is lost until the application restarts.
+			slot.giveBack();
+		}
+	}
+
+	private void stream(SseEmitter emitter, ApiKey apiKey, String message) {
 		long start = System.nanoTime();
 		try {
 			ChatResponse response = providers.chat(message,

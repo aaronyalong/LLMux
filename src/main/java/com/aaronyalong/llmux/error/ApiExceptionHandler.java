@@ -19,6 +19,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import com.aaronyalong.llmux.budget.BudgetExceededException;
+import com.aaronyalong.llmux.inflight.AtCapacityException;
 import com.aaronyalong.llmux.ratelimit.RateLimitedException;
 import com.aaronyalong.llmux.ratelimit.RateLimiterUnavailableException;
 
@@ -80,6 +81,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		problem.setProperty("budgetUsd", ex.budgetUsd());
 		problem.setProperty("spentUsd", ex.spentUsd());
 		return problem;
+	}
+
+	/**
+	 * 503: nothing is wrong with the request, the gateway has no room for it right now.
+	 * Other 503s have other codes (provider_overloaded, rate_limiter_unavailable).
+	 */
+	@ExceptionHandler(AtCapacityException.class)
+	ResponseEntity<ProblemDetail> handleAtCapacity(AtCapacityException ex) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+		problem.setProperty("code", "at_capacity");
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+			.header(HttpHeaders.RETRY_AFTER, String.valueOf(AtCapacityException.RETRY_AFTER_SECONDS))
+			.body(problem);
 	}
 
 	@ExceptionHandler(RateLimiterUnavailableException.class)

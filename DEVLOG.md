@@ -1123,3 +1123,66 @@ swap and the limit part of every run.
   at 300 calls, 530 at 1,000) and reaches the maximum only when that much is needed.
 - A measurement that ends in a reassuring word deserves one more question: what would
   have happened otherwise, and was that possible here?
+
+### Step 2: the cap
+
+**Decisions**
+- `llmux.calls-in-flight.max`, default 500. A value of 0 or less stops the application
+  at startup: a cap of 0 would refuse every call, quietly.
+- `CallsInFlight` wraps a `java.util.concurrent.Semaphore`. `tryEnter()` never waits.
+- An interceptor on `/v1/**`, ordered one before the rate limit, takes the slot in
+  `preHandle` and gives it back in `afterCompletion`.
+- A slot has one holder. A stream takes it over (`takeOver`), after which the end of
+  the request no longer gives it back, and returns it in a `finally` around its whole
+  run. If the stream's work cannot be started, `ChatStreamer.start` gives it back.
+- Giving a slot back twice does nothing the second time. Otherwise two paths that both
+  return it would free two places and the cap would grow.
+- The controller gets the slot with `@RequestAttribute` and passes it to the streamer.
+  A call that is not streamed does nothing with it.
+- 503 with `Retry-After: 1` and the code `at_capacity`. The second is fixed, not worked
+  out: the gateway does not know when a call will end.
+- Refusals are logged as a count, at most every 10 seconds, by the next refusal that
+  comes. The last ones of a burst are therefore counted and not logged.
+- README: the 503 for callers, with the advice to add a random delay to the retry; and
+  three limitations in place of "nothing caps the calls in flight": the load test's
+  numbers predate the cap, the cap is one number for all projects, and a message has no
+  size limit.
+
+**Checked** (repeatable: `./mvnw test`; 356 tests, 32 of them new)
+- The counter alone: the call after the last slot is refused; a slot comes back and can
+  be taken again; giving back twice frees one place; 64 threads taking and giving back
+  never hold more than the cap.
+- The interceptor alone, called as Spring calls it, including the second pass of a
+  streamed answer while the gateway is full.
+- Over HTTP with a cap of 3 and a fake provider that holds its answers: the fourth call
+  gets the 503 and never reaches the provider; three open streams fill the cap, and so
+  do two streams and a plain call.
+- The slot comes back after every ending, each tried four times with three slots: a
+  provider failure, a stream no provider could start, a stream the provider cuts short,
+  a caller that hangs up in the middle of a stream, and a request refused with 400, 429
+  or 402.
+- The order: no key gives 401 when full; a refused call does not use up its project's
+  one request; a project without budget gets 503 while full and 402 afterwards; `/ping`
+  and an admin endpoint answer when full.
+- The streamer alone: a running stream keeps its slot when the request ends; a stream
+  that never starts gives it back.
+- The existing test with 250 calls in flight passes unchanged, below the cap.
+- The new tests also pass on Java 21.0.13, the version of the container and of CI.
+- Ten bugs put in on purpose, one at a time, each failed a test: a stream that keeps
+  its slot, a stream that never starts and keeps it, a stream that does not take it
+  over, a request whose end gives nothing back, the second pass of a stream counted as
+  a new call, one slot too many (tried against the unit tests and against the HTTP
+  tests), the cap placed after the rate limit, a second giving
+  back that frees a second place, a 503 without `Retry-After`, and the end of a request
+  giving back a slot that a stream holds.
+
+**Learned**
+- `afterCompletion` is the interceptor's `finally`: Spring calls it for every request
+  whose `preHandle` returned true, also when a later interceptor or the controller
+  threw. It is not called when the controller returns an open response; it comes later,
+  on the request's second pass.
+- An annotation's value must be a constant the compiler can work out.
+  `SomeClass.class.getName() + ".slot"` is not one; a string literal is.
+- A resource that two code paths can return needs one owner at a time, or a return
+  that is safe to repeat. Here it has both.
+- A test for "it does not leak" is to do the thing more often than there are places.
