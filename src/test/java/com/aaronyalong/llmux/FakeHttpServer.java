@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -45,6 +46,11 @@ public final class FakeHttpServer implements AutoCloseable {
 	private final AtomicInteger abandonedReplies = new AtomicInteger();
 
 	private final AtomicInteger piecesSent = new AtomicInteger();
+
+	private final AtomicInteger requestsBeingAnswered = new AtomicInteger();
+
+	/** Open while it is null or counted down. A request waits here before it is answered. */
+	private volatile CountDownLatch gate;
 
 	public FakeHttpServer() {
 		try {
@@ -99,8 +105,32 @@ public final class FakeHttpServer implements AutoCloseable {
 		return piecesSent.get();
 	}
 
-	/** Forgets the queued answers and everything seen so far. */
+	/**
+	 * From now on a request is received and then kept waiting, unanswered, until
+	 * {@link #releaseAnswers()}. A test uses this to have many calls in flight at once
+	 * without depending on how fast they arrive.
+	 */
+	public void holdAnswers() {
+		gate = new CountDownLatch(1);
+	}
+
+	/** Lets the requests that are waiting, and all later ones, be answered. */
+	public void releaseAnswers() {
+		CountDownLatch held = gate;
+		if (held != null) {
+			held.countDown();
+		}
+	}
+
+	/** How many requests have arrived and have not been answered to the end yet. */
+	public int requestsBeingAnswered() {
+		return requestsBeingAnswered.get();
+	}
+
+	/** Forgets the queued answers and everything seen so far, and stops holding answers. */
 	public void reset() {
+		releaseAnswers();
+		gate = null;
 		replies.clear();
 		requests.clear();
 		abandonedReplies.set(0);
@@ -113,9 +143,14 @@ public final class FakeHttpServer implements AutoCloseable {
 	}
 
 	private void handle(HttpExchange exchange) throws IOException {
+		requestsBeingAnswered.incrementAndGet();
 		try {
 			String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 			requests.add(new Request(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), body));
+			CountDownLatch held = gate;
+			if (held != null) {
+				held.await();
+			}
 
 			Reply reply = replies.poll();
 			if (reply == null) {
@@ -137,6 +172,7 @@ public final class FakeHttpServer implements AutoCloseable {
 			Thread.currentThread().interrupt();
 		}
 		finally {
+			requestsBeingAnswered.decrementAndGet();
 			exchange.close();
 		}
 	}

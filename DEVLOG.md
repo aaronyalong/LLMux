@@ -923,3 +923,76 @@ switched on. Not repeatable with `run.sh`, so not in the README.
   first (3.64 ms and 2.95 ms), so that row still contains some warming up.
 - Removing one bottleneck shows the next one. The numbers after a fix describe a
   different limit than the numbers before it.
+
+## Phase 9: virtual threads (started 2026-12-30)
+
+### Before the change: what I looked at
+
+**Found**
+- The 200 limit only ever applied to calls that are not streamed. A streamed call has had
+  a virtual thread of its own since Phase 6 and gives its request thread back at once.
+- `spring.threads.virtual.enabled` reaches four things in Spring Boot 4.2.1: Tomcat's
+  request threads, the application task executor, the task scheduler and the Redis
+  connection factory's executor. Not the database pool, not the provider clients.
+- The container runs Java 21. There a virtual thread that blocks inside `synchronized`
+  stays on its carrier thread ("pinned"), and the gateway has 2 carriers, one per CPU.
+  My machine runs the tests on Java 25, where that is no longer so. CI uses 21.
+- Our own code has no `synchronized`, no locks, no thread-locals of its own and one
+  executor (`ChatStreamer`). In the libraries on the request path I found no lock around
+  blocking I/O: none in Hikari's borrow path, in `ResponseBodyEmitter` or in the Redis
+  connection factory; in the PostgreSQL driver only around its sets of type IDs; a few
+  short ones in the JDK's HTTP client and in Tomcat.
+- The JDK 21 HTTP client has an error "too many concurrent streams" for an HTTP/2
+  connection that is at the server's limit (`Http2Connection.reserveStream0`). Read in
+  the class file, not tested.
+
+**Measured by hand, once**, on a throwaway copy of the load test's stack, with the switch
+set through an environment variable and `-Djdk.tracePinnedThreads=short`. Not repeatable
+with `run.sh` as it is; step 2 adds a 2,000-caller step that is.
+- Provider taking 2 seconds, 300 / 1,000 / 2,000 callers: 300 / 1,000 / 2,000 calls at
+  the provider at once; 149 / 473 / 697 requests a second, where the provider alone would
+  do 150 / 500 / 1,000; p50 2,008 / 2,070 / 2,865 ms; no failed request.
+- The gateway's memory in the middle of those steps: 563 / 868 / 1,017 MiB of its 1 GB.
+  Part of that is heap the JVM took and keeps.
+- No pinned-thread trace in those steps, in 50 streams at once, or in two 64-caller
+  throughput steps (891 and 889 requests a second; the committed run has 850).
+- Kernel threads grew from 60 to 205 with the callers. A thread dump shows 2 carrier
+  threads and the rest in the JDK HTTP client's own worker pool.
+- Not exercised: Redis down, provider errors and retries, a full database pool, TLS and
+  HTTP/2 to a real provider.
+
+**Decisions** (approved before the change)
+- The setting, then a full rerun of the load test with an added 2,000-caller step.
+- The Claude client's HTTP version stays as it is. The untested HTTP/2 limit is a known
+  limitation.
+- No cap on calls in flight in this phase. Memory is the bound; a configurable cap is
+  the next phase.
+
+### Step 1: the setting, and a test that needs it
+
+**Decisions**
+- `spring.threads.virtual.enabled=true` in `application.properties`, so it also holds
+  in every test.
+- `ChatStreamer` keeps its own virtual-thread executor.
+- README: the limitation "at most 200 calls in flight" is replaced by three: the load
+  test's in-flight numbers predate the switch (until step 2), nothing caps the calls in
+  flight, and the HTTP/2 limit is untested.
+
+**Checked** (repeatable: `./mvnw test`; 324 tests)
+- `ChatCallsInFlightTests`: the real web server, 250 calls that are not streamed, and a
+  fake provider that takes every call and answers none until told to. All 250 are at
+  the provider at the same moment, then all get their answer and 250 usage rows exist.
+- The fake server got a way to hold its answers back (`holdAnswers`, `releaseAnswers`),
+  so the test does not depend on how fast the calls arrive.
+- With `-Dspring.threads.virtual.enabled=false` the test fails with "expected: 250 but
+  was: 200".
+- The new test and `ChatStreamOverHttpTests` also pass on Java 21.0.13, the version of
+  the container and of CI.
+
+**Learned**
+- A virtual thread is still a thread to the code: thread-locals, `Thread.sleep` and
+  blocking calls work as before. What changes is what a blocked one costs.
+- A thread pool is also a limit. Taking the pool away takes the limit away, and whatever
+  it protected (here: memory) needs a limit of its own.
+- Closing a JDK `HttpClient` waits for its calls. A test that holds calls open has to
+  let them go in a `finally`, or a failure turns into a timeout.

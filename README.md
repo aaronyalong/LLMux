@@ -373,7 +373,8 @@ it.
 - **At most 200 calls are in flight at once.** With a provider that takes 2 seconds and
   300 callers, the provider never held more than 200 calls. That is Tomcat's default
   number of request threads; the other callers wait for a free one. The running total
-  did not change this.
+  did not change this. The gateway has since been switched to virtual threads, which
+  removes this limit; see the note under "Known limitations".
 
 ## Known limitations
 
@@ -413,8 +414,28 @@ are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
 hand in the database leaves the total as it was, and nothing recomputes it.
 
-**At most 200 calls are in flight at once.** Each call holds one of Tomcat's 200 request
-threads while the provider works. Further callers wait for a free thread.
+**The calls-in-flight numbers of the load test are older than the gateway.** In the run
+under [Load test](#load-test) at most 200 calls were in flight at once, because a call
+that is not streamed held one of Tomcat's 200 request threads while the provider
+worked. The gateway now gives every request a virtual thread
+(`spring.threads.virtual.enabled`), and a test holds 250 calls at a provider at once.
+The load test has not been rerun since, so the numbers above do not show what that
+changed.
+
+**Nothing caps the calls in flight.** With the 200 threads gone, how many calls can wait
+for a provider at once is bounded by the gateway's memory and CPUs, not by a setting.
+Enough callers at the same moment can therefore use up the memory the gateway has. A
+project's rate limit and budget still apply to each request. A configurable cap on calls
+in flight is planned as the next phase.
+
+**The limit of HTTP/2 on calls to the Claude API is untested.** The gateway's HTTP
+client speaks HTTP/2 when the server offers it, and then sends all its calls over one
+connection, as many at once as the server allows. Past that number the client of Java
+21, which the Docker image runs, fails a call instead of opening a second connection;
+the gateway would treat that as the provider being unavailable, retry, and fall back. I
+know this from reading the client's code, not from a test: the load test's fake provider
+speaks HTTP/1.1, and no test here calls the real API. I do not know what number the
+Claude API allows.
 
 **The budget is a soft cap.** It is checked before the provider is called, when the
 cost of the new call is not known yet. A project can go over its budget by the cost of
