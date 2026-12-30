@@ -15,6 +15,7 @@ RUNS=3          # each run starts from an empty database and an empty Redis
 WARMUP_S=30     # load that is thrown away before each measurement
 MEASURE_S=60    # load that is measured
 LIMITER_S=60    # how long the steady rate-limit scenario sends
+CAP=500         # llmux.calls-in-flight.max of the gateway in compose.yaml: the default
 QUICK=0
 case "${1:-}" in
 	"") ;;
@@ -60,11 +61,35 @@ cpu_stat() {
 }
 
 # The gateway's memory as the kernel counts it for the container: bytes in use now, the
-# limit, and how often the kernel has killed a process in it for going over the limit.
+# limit, bytes of swap in use now, and how often the kernel has killed a process in it
+# for going over the limit.
 gateway_memory() {
 	docker compose exec -T gateway sh -c \
-		'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max; awk "/^oom_kill / { print \$2 }" /sys/fs/cgroup/memory.events' \
+		'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.current; awk "/^oom_kill / { print \$2 }" /sys/fs/cgroup/memory.events' \
 		| tr '\n' ' '
+}
+
+# What the kernel has counted for the gateway's container since it started, written when
+# a step is over: the most memory it had in use at any moment, the most swap, how much
+# swap it may use, how often its memory reached the limit (the kernel then has to free
+# some before the gateway can go on), and how often a process in it was killed for going
+# over. These only ever grow during a run, so the last step's file holds the whole run.
+# Argument: the name of the result file.
+memory_so_far() {
+	docker compose exec -T gateway sh -c \
+		'cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.swap.peak /sys/fs/cgroup/memory.swap.max; awk "/^max |^oom_kill / { print \$2 }" /sys/fs/cgroup/memory.events' \
+		| tr '\n' ' ' \
+		| python3 -c '
+import json, sys
+
+peak, swap_peak, swap_limit, at_limit, kills = sys.stdin.read().split()
+print(json.dumps({
+    "peakBytes": int(peak),
+    "swapPeakBytes": int(swap_peak),
+    "swapLimitBytes": None if swap_limit == "max" else int(swap_limit),
+    "timesAtLimit": int(at_limit),
+    "killedForMemory": int(kills),
+}))' >"$LOADTEST_OUT/$1.memory.json"
 }
 
 # Records what the gateway and the database use of their CPU limits in the middle half of
@@ -90,11 +115,11 @@ cpu_in_the_middle() {
 		        "pausedPeriods": int(after[2] - before[2]),
 		    }
 
-		in_use, limit, kills = (int(n) for n in sys.argv[5].split())
+		in_use, limit, swap, kills = (int(n) for n in sys.argv[5].split())
 		print(json.dumps({
 		    "gateway": used(*sys.argv[1:3]),
 		    "database": used(*sys.argv[3:5]),
-		    "gatewayMemory": {"bytes": in_use, "limitBytes": limit, "killedForMemory": kills},
+		    "gatewayMemory": {"bytes": in_use, "limitBytes": limit, "swapBytes": swap, "killedForMemory": kills},
 		}))
 	PY
 }
@@ -113,11 +138,12 @@ k6_step() {
 	echo "    $name"
 }
 
-steady() { # name, target, callers, fake delay in ms
+steady() { # name, target, callers, fake delay in ms, then more settings for steady.js
 	cpu_in_the_middle "$1" &
 	local sampler=$!
-	k6_step steady.js "$1" "TARGET=$2" "VUS=$3" "DELAY_MS=$4" "WARMUP_S=$WARMUP_S" "MEASURE_S=$MEASURE_S"
+	k6_step steady.js "$1" "TARGET=$2" "VUS=$3" "DELAY_MS=$4" "WARMUP_S=$WARMUP_S" "MEASURE_S=$MEASURE_S" "${@:5}"
 	wait "$sampler" || { echo "    could not read the CPU use during $1" >&2; exit 1; }
+	memory_so_far "$1" || { echo "    could not read the gateway's memory after $1" >&2; exit 1; }
 }
 
 image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null | cut -c8-19; }
@@ -138,6 +164,13 @@ for run in $(seq 1 "$RUNS"); do
 		exit 1
 	fi
 
+	# The gateway's container has no swap. Check it: a gateway that swaps keeps running
+	# past its memory limit, and the memory figures of the run would not show it.
+	if [ "$(docker compose exec -T gateway cat /sys/fs/cgroup/memory.swap.max 2>/dev/null)" != 0 ]; then
+		echo "The gateway's container may use swap, or the kernel does not say. Stopping: this test must not let it." >&2
+		exit 1
+	fi
+
 	# Latency and throughput: the fake provider answers at once.
 	for callers in 1 4 16 64; do steady "direct-c$callers" direct "$callers" 0; done
 	for callers in 1 4 16 64; do steady "gateway-c$callers" gateway "$callers" 0; done
@@ -148,9 +181,11 @@ for run in $(seq 1 "$RUNS"); do
 	k6_step limiter-burst.js limiter-burst REQUESTS=50
 	k6_step limiter-steady.js limiter-steady "DURATION_S=$LIMITER_S" RATE=5
 	# Calls in flight again, with 2,000 callers. Last, so that the steps above run under
-	# the same conditions as in the results from before this step existed.
+	# the same conditions as in the results from before this step existed. Through the
+	# gateway that is four times as many callers as it takes calls at once, so most of
+	# them are refused with 503; they wait as the answer tells them to and come back.
 	steady inflight-direct-c2000 direct 2000 2000
-	steady inflight-gateway-c2000 gateway 2000 2000
+	steady inflight-gateway-c2000 gateway 2000 2000 WHEN_FULL=wait "CAP=$CAP"
 
 	if [ "$run" = 1 ]; then
 		{
@@ -166,7 +201,7 @@ for run in $(seq 1 "$RUNS"); do
 			echo "kernel: $(uname -sr)"
 			echo "docker: $(docker version --format '{{.Server.Version}}'), compose $(docker compose version --short)"
 			echo "gateway jvm: $(docker compose exec -T gateway java -version 2>&1 | grep -m1 'Runtime Environment')"
-			echo "limits: gateway 2 CPUs and 1 GB; postgres 2 CPUs; redis 1 CPU; fake provider 4 CPUs; k6 4 CPUs"
+			echo "limits: gateway 2 CPUs, 1 GB and no swap; postgres 2 CPUs; redis 1 CPU; fake provider 4 CPUs; k6 4 CPUs"
 			for image in postgres:18 redis:8 grafana/k6:2.4.0 eclipse-temurin:21-jdk eclipse-temurin:21-jre; do
 				echo "image: $image $(image_id "$image")"
 			done

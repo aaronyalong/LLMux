@@ -260,13 +260,21 @@ How it works:
   reach the internet, and every scenario first checks that the answer it gets is the
   fake provider's.
 - The load comes from [k6](https://k6.io) 2.4.0, also in a container. Each caller sends
-  its next request as soon as the last one is answered.
+  its next request as soon as the last one is answered. One step is different: 2,000
+  callers at a gateway that takes 500 calls at once. There a caller that is refused with
+  `503` waits as long as `Retry-After` says plus a random part of a second, which is
+  what [Limits and budgets](#limits-and-budgets) tells callers to do.
 - Every run starts with an empty database and an empty Redis, and creates its projects
   and keys through the admin endpoints. Each step is 30 seconds of load that is thrown
   away, then 60 seconds that are measured.
 - The containers have CPU limits, so that the test does not measure how many cores this
   laptop has: 2 CPUs for the gateway, 2 for PostgreSQL, 1 for Redis, 4 each for the fake
   provider and k6.
+- The gateway's container has 1 GB of memory and no swap. Docker would otherwise let it
+  swap out as much again, and a gateway that needs more than 1 GB would be slowed down
+  instead of stopped. `run.sh` stops if the container could swap. After every step it
+  reads what the kernel has counted for the container: the most memory in use at any
+  moment, how often its memory reached the limit, and how often it was killed for it.
 - `loadtest/report.py` writes the tables from the files k6 wrote. No number below was
   typed by hand. Given two result folders it also writes them side by side (see
   "Before and after the running total").
@@ -284,47 +292,66 @@ How to read the numbers:
 ### Results
 
 <!-- loadtest-results:start (written by loadtest/report.py; do not edit by hand) -->
-Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit 92a3e6d, sources unchanged since that commit. The gateway's container had 2 CPUs and 1 GB. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
+Measured 2026-12-30 on AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics, 16 logical CPUs, 30 GiB, with everything on that one machine. Commit 4689f84, sources unchanged since that commit. The gateway's container had 2 CPUs, 1 GB and no swap. 3 runs from an empty database; each number is from 60 seconds of load after 30 seconds of warm-up. A cell shows the median of the runs, with the lowest and highest run in brackets.
 
 **Latency and throughput.** The fake provider answers at once. Each caller sends its next request as soon as the last one is answered.
 
 | Callers | Path | Requests/s | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|---|---|
-| 1 | straight to the fake provider | 7,141 (7,071 to 7,304) | 0.07 (0.07 to 0.07) | 0.12 (0.12 to 0.12) | 0.16 (0.16 to 0.17) |
-| 1 | through the gateway | 411 (405 to 415) | 2.19 (2.15 to 2.23) | 3.34 (3.33 to 3.35) | 4.10 (4.05 to 4.37) |
-| 4 | straight to the fake provider | 22,842 (22,555 to 23,475) | 0.10 (0.10 to 0.10) | 0.16 (0.15 to 0.16) | 0.22 (0.21 to 0.23) |
-| 4 | through the gateway | 1,261 (1,254 to 1,264) | 2.27 (2.26 to 2.27) | 4.71 (4.71 to 4.75) | 22.79 (22.32 to 22.98) |
-| 16 | straight to the fake provider | 33,629 (33,602 to 33,944) | 0.32 (0.32 to 0.33) | 0.96 (0.95 to 0.96) | 1.42 (1.41 to 1.44) |
-| 16 | through the gateway | 1,135 (1,126 to 1,142) | 8.00 (7.98 to 8.01) | 48.07 (47.96 to 48.48) | 59.72 (58.87 to 60.19) |
-| 64 | straight to the fake provider | 32,122 (31,517 to 32,609) | 1.40 (1.37 to 1.43) | 5.24 (5.17 to 5.34) | 7.99 (7.91 to 8.02) |
-| 64 | through the gateway | 1,136 (1,128 to 1,139) | 59.71 (59.50 to 60.17) | 94.52 (94.37 to 95.44) | 110.44 (109.98 to 112.13) |
+| 1 | straight to the fake provider | 5,904 (5,475 to 6,212) | 0.10 (0.08 to 0.11) | 0.18 (0.18 to 0.18) | 0.24 (0.23 to 0.24) |
+| 1 | through the gateway | 301 (280 to 317) | 3.15 (2.87 to 3.31) | 4.57 (4.57 to 5.02) | 5.59 (5.51 to 5.84) |
+| 4 | straight to the fake provider | 28,173 (20,497 to 31,028) | 0.08 (0.07 to 0.11) | 0.14 (0.13 to 0.19) | 0.19 (0.18 to 0.31) |
+| 4 | through the gateway | 1,218 (1,181 to 1,665) | 2.34 (1.69 to 2.46) | 4.98 (3.53 to 5.34) | 21.25 (20.64 to 22.38) |
+| 16 | straight to the fake provider | 36,478 (31,074 to 51,187) | 0.29 (0.21 to 0.35) | 0.89 (0.62 to 1.03) | 1.43 (0.95 to 1.54) |
+| 16 | through the gateway | 1,155 (1,093 to 1,388) | 7.99 (6.87 to 8.41) | 46.67 (39.62 to 48.04) | 59.09 (52.87 to 61.82) |
+| 64 | straight to the fake provider | 29,806 (27,945 to 47,763) | 1.48 (0.94 to 1.59) | 5.77 (3.49 to 6.09) | 8.72 (5.45 to 9.15) |
+| 64 | through the gateway | 1,103 (1,094 to 1,397) | 60.18 (42.33 to 61.63) | 97.77 (81.92 to 97.98) | 119.75 (99.51 to 129.47) |
 
 **What the gateway adds to one request**: the row "through the gateway" minus the row "straight to the fake provider", worked out for each run.
 
 | Callers | p50 ms | p95 ms | p99 ms |
 |---|---|---|---|
-| 1 | 2.11 (2.08 to 2.16) | 3.23 (3.21 to 3.23) | 3.93 (3.89 to 4.21) |
-| 16 | 7.68 (7.65 to 7.69) | 47.11 (47.01 to 47.52) | 58.29 (57.45 to 58.75) |
+| 1 | 3.04 (2.78 to 3.21) | 4.40 (4.39 to 4.85) | 5.35 (5.28 to 5.61) |
+| 16 | 7.69 (6.65 to 8.06) | 45.78 (39.00 to 47.00) | 57.67 (51.92 to 60.28) |
 
 **Where throughput stops.** How much of their 2 CPUs each the gateway and the database used in the middle half of the measured time, from the kernel's accounting for their containers. "Paused" is the share of 100 ms periods in which a container was stopped because it had used up its 2 CPUs. Each step uses a new project, whose usage log starts empty and grows with every request; the two p50 columns split the measured time in half.
 
 | Callers | Requests/s | Gateway CPUs | Gateway paused | Database CPUs | Database paused | p50 ms, first half | p50 ms, second half | Failed requests, per run |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 411 (405 to 415) | 0.91 (0.86 to 0.93) | 0 (0 to 1) % | 0.21 (0.21 to 0.21) | 0 (0 to 0) % | 2.44 (2.38 to 2.45) | 2.01 (2.00 to 2.07) | 0, 0, 0 |
-| 4 | 1,261 (1,254 to 1,264) | 1.97 (1.97 to 1.97) | 96 (95 to 96) % | 0.72 (0.72 to 0.73) | 0 (0 to 0) % | 2.27 (2.26 to 2.28) | 2.26 (2.25 to 2.28) | 0, 0, 0 |
-| 16 | 1,135 (1,126 to 1,142) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.02 (1.02 to 1.03) | 0 (0 to 0) % | 8.07 (8.06 to 8.17) | 7.90 (7.87 to 7.94) | 0, 0, 0 |
-| 64 | 1,136 (1,128 to 1,139) | 2.00 (2.00 to 2.00) | 100 (100 to 100) % | 1.02 (1.01 to 1.02) | 0 (0 to 0) % | 59.12 (59.03 to 59.24) | 60.32 (59.97 to 61.12) | 0, 0, 0 |
+| 1 | 301 (280 to 317) | 0.93 (0.93 to 0.95) | 0 (0 to 1) % | 0.20 (0.20 to 0.21) | 0 (0 to 0) % | 3.13 (3.09 to 3.74) | 2.97 (2.61 to 3.17) | 0, 0, 0 |
+| 4 | 1,218 (1,181 to 1,665) | 2.00 (1.96 to 2.00) | 100 (95 to 100) % | 0.72 (0.71 to 0.73) | 0 (0 to 0) % | 2.41 (1.69 to 2.78) | 2.10 (1.69 to 2.27) | 0, 0, 0 |
+| 16 | 1,155 (1,093 to 1,388) | 1.98 (1.97 to 2.00) | 96 (96 to 100) % | 1.00 (0.99 to 1.02) | 0 (0 to 0) % | 8.01 (6.86 to 8.80) | 7.97 (6.87 to 8.06) | 0, 0, 0 |
+| 64 | 1,103 (1,094 to 1,397) | 2.00 (1.98 to 2.00) | 100 (96 to 100) % | 1.00 (0.99 to 1.01) | 0 (0 to 1) % | 59.32 (43.44 to 61.85) | 61.06 (41.17 to 61.46) | 0, 0, 0 |
 
-**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Paused" is as in the table above. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. It includes memory the JVM took earlier in the run and has kept.
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Paused" is as in the table above. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. It includes memory the JVM took earlier in the run and has kept. In a row that says "callers wait when it is full" there are more callers than the gateway takes calls at once. A caller that is refused with `503` because the gateway is full waits as long as `Retry-After` says plus a random part of a second, then sends again. "Answered/s" and the two times count only the calls that were answered.
 
-| Callers | Path | Requests/s | p50 ms | p95 ms | Most calls at the provider at once, per run | Gateway CPUs | Gateway paused | Gateway memory, MiB | Failed requests, per run |
-|---|---|---|---|---|---|---|---|---|---|
-| 300 | straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,000) | 2,004 (2,004 to 2,004) | 300, 300, 300 | - | - | - | 0, 0, 0 |
-| 300 | through the gateway | 150 (150 to 150) | 2,017 (2,016 to 2,025) | 2,131 (2,123 to 2,157) | 300, 300, 300 | 0.28 (0.28 to 0.28) | 0 (0 to 1) % | 579 (571 to 581) | 0, 0, 0 |
-| 2,000 | straight to the fake provider | 1,000 (1,000 to 1,000) | 2,000 (2,000 to 2,000) | 2,014 (2,007 to 2,017) | 2,000, 2,000, 2,000 | - | - | - | 0, 2, 11 |
-| 2,000 | through the gateway | 816 (812 to 820) | 2,446 (2,429 to 2,465) | 3,164 (3,065 to 3,315) | 2,000, 2,000, 2,000 | 1.62 (1.55 to 1.63) | 52 (49 to 53) % | 1,021 (1,018 to 1,021) | 0, 0, 0 |
+| Callers | Path | Answered/s | p50 ms | p95 ms | Refused with 503, per second | Most calls at the provider at once, per run | Gateway CPUs | Gateway paused | Gateway memory, MiB | Failed requests, per run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 300 | straight to the fake provider | 150 (150 to 150) | 2,000 (2,000 to 2,001) | 2,005 (2,005 to 2,006) | - | 300, 300, 300 | - | - | - | 0, 0, 0 |
+| 300 | through the gateway | 150 (150 to 150) | 2,018 (2,015 to 2,020) | 2,170 (2,153 to 2,218) | - | 300, 300, 300 | 0.46 (0.41 to 0.47) | 4 (2 to 6) % | 571 (568 to 584) | 0, 0, 0 |
+| 2,000 | straight to the fake provider | 1,000 (1,000 to 1,000) | 2,000 (2,000 to 2,000) | 2,021 (2,018 to 2,028) | - | 2,000, 2,001, 2,000 | - | - | - | 7, 3, 4 |
+| 2,000 | through the gateway, callers wait when it is full | 249 (238 to 250) | 2,012 (2,007 to 2,052) | 2,351 (2,147 to 3,309) | 985 (861 to 988) | 500, 500, 500 | 1.21 (0.99 to 1.24) | 11 (4 to 20) % | 844 (829 to 947) | 0, 0, 0 |
 
-The gateway's container may use 1,024 MiB. Times the kernel had killed the gateway for going over that by the end of each run: 0, 0, 0.
+The gateway's container may use 1,024 MiB of memory and no swap. What the kernel had counted for it by the end of each run, over all the steps:
+
+| Reading | Per run |
+|---|---|
+| the most memory it had in use at any moment, MiB | 898, 848, 964 |
+| times its memory reached the limit | 0, 0, 0 |
+| the most swap it had in use at any moment, MiB | 0, 0, 0 |
+| times the kernel killed the gateway for going over the limit | 0, 0, 0 |
+
+**When the gateway is full.** The step with 2,000 callers through the gateway, which takes 500 calls at once. The counts are of the 60 measured seconds, except the provider's, which is of the whole step. These are counts, so every run is shown.
+
+| Check | Expected | Counted, per run |
+|---|---|---|
+| calls answered | 15,000 at most: 500 every 2 seconds | 15,000, 14,918, 14,259 |
+| calls refused with 503 and the code `at_capacity` | the rest | 59,105, 59,308, 51,647 |
+| refusals without a Retry-After header | 0 | 0, 0, 0 |
+| answered in any other way | 0 | 0, 0, 0 |
+| most calls at the provider at once | 500 | 500, 500, 500 |
+
+Time to answer a refused call (503): p50 0.92 (0.87 to 1.32) ms, p95 87.18 (38.74 to 567.63) ms.
 
 **Rate limiter.** A new project each time, with the default limits: a bucket of 10 requests, refilled at 30 a minute. These are counts, so every run is shown.
 
@@ -334,19 +361,19 @@ The gateway's container may use 1,024 MiB. Times the kernel had killed the gatew
 | refused with 429 | 40 | 40, 40, 40 |
 | answered in any other way | 0 | 0, 0, 0 |
 | requests that reached the provider | 10 | 10, 10, 10 |
-| 5 requests a second for 60 s: sent | 300, give or take 1 | 300, 301, 301 |
-| answered | 40, give or take 1 | 39, 40, 40 |
+| 5 requests a second for 60 s: sent | 300, give or take 1 | 301, 300, 301 |
+| answered | 40, give or take 1 | 40, 39, 40 |
 | refused with 429 | the rest | 261, 261, 261 |
 | answered in any other way | 0 | 0, 0, 0 |
 | 429 answers without a Retry-After header | 0 | 0, 0, 0 |
 | requests k6 could not send on time | 0 | 0, 0, 0 |
-| a second project sending every 3 s meanwhile: answered | all | 21, 20, 20 |
+| a second project sending every 3 s meanwhile: answered | all | 21, 20, 21 |
 | that second project: refused | 0 | 0, 0, 0 |
-| requests that reached the provider, both projects | the two "answered" rows added | 60, 60, 60 |
+| requests that reached the provider, both projects | the two "answered" rows added | 61, 59, 61 |
 
-Time to answer a refused request (429): p50 2.76 (2.72 to 2.98) ms, p95 3.93 (3.85 to 3.97) ms.
+Time to answer a refused request (429): p50 3.38 (3.07 to 3.86) ms, p95 4.59 (4.04 to 4.72) ms.
 
-Source: the files in `loadtest/results/2026-12-30-92a3e6d/`.
+Source: the files in `loadtest/results/2026-12-30-4689f84/`.
 <!-- loadtest-results:end -->
 
 ### Before and after the running total
@@ -392,11 +419,11 @@ python3 report.py results/2026-12-30-9fb5545 --before results/2026-12-29-c3b891e
 | 16 | 28,279 (28,261 to 28,603) | 24,626 (24,311 to 24,636) | 0.39 (0.39 to 0.39) | 0.45 (0.45 to 0.46) |
 | 64 | 26,784 (25,531 to 27,029) | 22,704 (22,499 to 22,997) | 1.68 (1.65 to 1.76) | 1.96 (1.93 to 1.97) |
 
-**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. The counts are shown for every run.
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. The counts are shown for every run.
 
-| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after |
-|---|---|---|---|---|---|---|
-| 300 | 102 (102 to 102) | 102 (102 to 102) | 2,345 (2,325 to 2,347) | 2,413 (2,316 to 2,541) | 200, 200, 200 | 200, 200, 200 |
+| Callers | Answered/s before | Answered/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after | Gateway memory, MiB before | Gateway memory, MiB after |
+|---|---|---|---|---|---|---|---|---|
+| 300 | 102 (102 to 102) | 102 (102 to 102) | 2,345 (2,325 to 2,347) | 2,413 (2,316 to 2,541) | 200, 200, 200 | 200, 200, 200 | not recorded | not recorded |
 <!-- loadtest-comparison:end 2026-12-29-c3b891e to 2026-12-30-9fb5545 -->
 
 ### Before and after virtual threads
@@ -442,50 +469,144 @@ python3 report.py results/2026-12-30-92a3e6d --before results/2026-12-30-9fb5545
 | 16 | 24,626 (24,311 to 24,636) | 33,629 (33,602 to 33,944) | 0.45 (0.45 to 0.46) | 0.32 (0.32 to 0.33) |
 | 64 | 22,704 (22,499 to 22,997) | 32,122 (31,517 to 32,609) | 1.96 (1.93 to 1.97) | 1.40 (1.37 to 1.43) |
 
-**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. The counts are shown for every run.
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. The counts are shown for every run.
 
-| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after |
-|---|---|---|---|---|---|---|
-| 300 | 102 (102 to 102) | 150 (150 to 150) | 2,413 (2,316 to 2,541) | 2,017 (2,016 to 2,025) | 200, 200, 200 | 300, 300, 300 |
-| 2,000 | not measured | 816 (812 to 820) | not measured | 2,446 (2,429 to 2,465) | not measured | 2,000, 2,000, 2,000 |
+| Callers | Answered/s before | Answered/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after | Gateway memory, MiB before | Gateway memory, MiB after |
+|---|---|---|---|---|---|---|---|---|
+| 300 | 102 (102 to 102) | 150 (150 to 150) | 2,413 (2,316 to 2,541) | 2,017 (2,016 to 2,025) | 200, 200, 200 | 300, 300, 300 | not recorded | 579 (571 to 581) |
+| 2,000 | not measured | 816 (812 to 820) | not measured | 2,446 (2,429 to 2,465) | not measured | 2,000, 2,000, 2,000 | not measured | 1,021 (1,018 to 1,021) |
 <!-- loadtest-comparison:end 2026-12-30-9fb5545 to 2026-12-30-92a3e6d -->
+
+### Before and after the cap on calls in flight
+
+In the run before this one (commit `92a3e6d`), the gateway took every call it was sent.
+With 2,000 callers it held 2,000 calls at once, and that needed more memory than its
+container had. Three things changed in the gateway between the two commits:
+
+- It takes at most 500 chat calls at once (`llmux.calls-in-flight.max`) and refuses the
+  next one with `503`.
+- The JVM's heap may take 60 % of the container's memory, where it took 75 %.
+- The limits can be set with variables. That does not change what the gateway does.
+
+The test changed too, which is why the comparison says that the two differ in more than
+the gateway:
+
+- The gateway's container may not swap. Before, Docker let it, and the run did not
+  record whether it did.
+- In the step with 2,000 callers, a caller that is refused waits as `Retry-After` says
+  plus a random part of a second, and sends again. Before, no caller was ever refused.
+- The run records the most memory the container had in use, how often its memory
+  reached the limit, and swap.
+
+From `loadtest/`:
+
+```bash
+python3 report.py results/2026-12-30-4689f84 --before results/2026-12-30-92a3e6d --readme ../README.md
+```
+
+<!-- loadtest-comparison:start 2026-12-30-92a3e6d to 2026-12-30-4689f84 (written by loadtest/report.py; do not edit by hand) -->
+**Before**: `loadtest/results/2026-12-30-92a3e6d/` (commit 92a3e6d, sources unchanged since that commit, measured 2026-12-30, 3 runs). **After**: `loadtest/results/2026-12-30-4689f84/` (commit 4689f84, sources unchanged since that commit, measured 2026-12-30, 3 runs). The two differ in more than the gateway: limits (gateway 2 CPUs and 1 GB; postgres 2 CPUs; redis 1 CPU; fake provider 4 CPUs; k6 4 CPUs before, gateway 2 CPUs, 1 GB and no swap; postgres 2 CPUs; redis 1 CPU; fake provider 4 CPUs; k6 4 CPUs after). A cell shows the median of the runs, with the lowest and highest run in brackets.
+
+**Through the gateway.** The fake provider answers at once.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | p99 ms before | p99 ms after |
+|---|---|---|---|---|---|---|
+| 1 | 411 (405 to 415) | 301 (280 to 317) | 2.19 (2.15 to 2.23) | 3.15 (2.87 to 3.31) | 4.10 (4.05 to 4.37) | 5.59 (5.51 to 5.84) |
+| 4 | 1,261 (1,254 to 1,264) | 1,218 (1,181 to 1,665) | 2.27 (2.26 to 2.27) | 2.34 (1.69 to 2.46) | 22.79 (22.32 to 22.98) | 21.25 (20.64 to 22.38) |
+| 16 | 1,135 (1,126 to 1,142) | 1,155 (1,093 to 1,388) | 8.00 (7.98 to 8.01) | 7.99 (6.87 to 8.41) | 59.72 (58.87 to 60.19) | 59.09 (52.87 to 61.82) |
+| 64 | 1,136 (1,128 to 1,139) | 1,103 (1,094 to 1,397) | 59.71 (59.50 to 60.17) | 60.18 (42.33 to 61.63) | 110.44 (109.98 to 112.13) | 119.75 (99.51 to 129.47) |
+
+**The same steps from the containers' side.** CPUs used of the 2 each container has, in the middle half of the measured time. The last two columns are the p50 of the second half of the measured time divided by the p50 of the first half: 1.0 means that requests did not get slower while the project's usage log grew.
+
+| Callers | Gateway CPUs before | Gateway CPUs after | Database CPUs before | Database CPUs after | Second half / first half before | Second half / first half after |
+|---|---|---|---|---|---|---|
+| 1 | 0.91 (0.86 to 0.93) | 0.93 (0.93 to 0.95) | 0.21 (0.21 to 0.21) | 0.20 (0.20 to 0.21) | 0.8 (0.8 to 0.8) | 0.8 (0.8 to 1.0) |
+| 4 | 1.97 (1.97 to 1.97) | 2.00 (1.96 to 2.00) | 0.72 (0.72 to 0.73) | 0.72 (0.71 to 0.73) | 1.0 (1.0 to 1.0) | 0.9 (0.8 to 1.0) |
+| 16 | 2.00 (2.00 to 2.00) | 1.98 (1.97 to 2.00) | 1.02 (1.02 to 1.03) | 1.00 (0.99 to 1.02) | 1.0 (1.0 to 1.0) | 1.0 (0.9 to 1.0) |
+| 64 | 2.00 (2.00 to 2.00) | 2.00 (1.98 to 2.00) | 1.02 (1.01 to 1.02) | 1.00 (0.99 to 1.01) | 1.0 (1.0 to 1.0) | 1.0 (0.9 to 1.0) |
+
+**Control: straight to the fake provider.** These requests do not pass through the gateway, so a difference here comes from the machine or the moment, not from the gateway.
+
+| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after |
+|---|---|---|---|---|
+| 1 | 7,141 (7,071 to 7,304) | 5,904 (5,475 to 6,212) | 0.07 (0.07 to 0.07) | 0.10 (0.08 to 0.11) |
+| 4 | 22,842 (22,555 to 23,475) | 28,173 (20,497 to 31,028) | 0.10 (0.10 to 0.10) | 0.08 (0.07 to 0.11) |
+| 16 | 33,629 (33,602 to 33,944) | 36,478 (31,074 to 51,187) | 0.32 (0.32 to 0.33) | 0.29 (0.21 to 0.35) |
+| 64 | 32,122 (31,517 to 32,609) | 29,806 (27,945 to 47,763) | 1.40 (1.37 to 1.43) | 1.48 (0.94 to 1.59) |
+
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. The counts are shown for every run. Where a cell says "callers wait", there were more callers than the gateway took calls at once. A caller that is refused with `503` because the gateway is full waits as long as `Retry-After` says plus a random part of a second, then sends again. "Answered/s" and the p50 count only the calls that were answered there.
+
+| Callers | Answered/s before | Answered/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after | Gateway memory, MiB before | Gateway memory, MiB after |
+|---|---|---|---|---|---|---|---|---|
+| 300 | 150 (150 to 150) | 150 (150 to 150) | 2,017 (2,016 to 2,025) | 2,018 (2,015 to 2,020) | 300, 300, 300 | 300, 300, 300 | 579 (571 to 581) | 571 (568 to 584) |
+| 2,000 | 816 (812 to 820) | 249 (238 to 250), callers wait | 2,446 (2,429 to 2,465) | 2,012 (2,007 to 2,052) | 2,000, 2,000, 2,000 | 500, 500, 500 | 1,021 (1,018 to 1,021) | 844 (829 to 947) |
+
+**Refusals after**, in the step with 2,000 callers: 985 (861 to 988) calls a second were refused with `503`. A refusal took p50 0.92 (0.87 to 1.32) ms, p95 87.18 (38.74 to 567.63) ms. Refusals without a `Retry-After` header, per run: 0, 0, 0. Calls answered in any other way, per run: 0, 0, 0.
+
+**The memory of the gateway's container over a whole run**, as the kernel had counted it by the end of each run.
+
+| Reading | Before | After |
+|---|---|---|
+| what it could use besides its 1 GB | not recorded | no swap |
+| the most memory it had in use at any moment, MiB, per run | not recorded | 898, 848, 964 |
+| times its memory reached the limit, per run | not recorded | 0, 0, 0 |
+| the most swap it had in use at any moment, MiB, per run | not recorded | 0, 0, 0 |
+| times the kernel killed the gateway for going over the limit, per run | 0, 0, 0 | 0, 0, 0 |
+<!-- loadtest-comparison:end 2026-12-30-92a3e6d to 2026-12-30-4689f84 -->
 
 ### What this run shows
 
-This is my reading of the run of 2026-12-30 at commit `92a3e6d`, next to the run before
+This is my reading of the run of 2026-12-30 at commit `4689f84`, next to the run before
 it.
 
+- **The cap holds.** With 2,000 callers the provider had 500 calls at once in every
+  run, never more, where it had 2,000 in the run before. Every call that was not
+  answered was refused with `503`, the code `at_capacity` and a `Retry-After` header.
+  No call was answered in any other way and none failed.
+- **A full gateway still passes on what its 500 slots allow.** 500 calls of 2 seconds
+  each are 250 a second at the most. Two runs answered 250 and 249 a second, the third
+  238. An answered call took 2,012 ms at the median, where it took 2,446 ms in the run
+  before, when the gateway held all 2,000 calls.
+- **A refusal usually takes a millisecond, but not always.** The gateway refused 860 to
+  990 calls a second in that step. Half of them were answered in about 1 ms. The slowest
+  twentieth took 39 ms or more in one run and 568 ms or more in another.
+- **The gateway stayed within its memory, without swap, but with little to spare.** Its
+  container could not swap, its memory never reached the limit, and it was not killed.
+  The most it had in use at any moment was 848, 898 and 964 MiB in the three runs, of
+  1,024. All of that is from the step with 2,000 callers; up to the step before it, the
+  most was 572 to 586 MiB. The run with 964 MiB is also the slow one above. This is more
+  than I expected from the measurements by hand before the cap existed, in which no
+  caller was refused (`DEVLOG.md`, Phase 10). I have not measured what the memory in
+  this step is made of. See [Known limitations](#known-limitations).
+- **With 300 callers nothing changed.** The cap is not reached: 150 answers a second,
+  as many as the provider gives, and about 570 MiB in the middle of the step, as before.
+- **This run cannot say what the smaller heap did to throughput.** Its three runs differ
+  more than in any earlier test. From 4 callers up, the first run was 20 to 40 % faster
+  through the gateway than the other two, and the control rows, which do not pass
+  through the gateway, were faster in that run as well. So the machine changed speed
+  during the test; I do not know why. From 4 callers up, the second and third runs are
+  within a few percent of the run before (with 4 callers 1,181 and 1,218 requests a
+  second, where it was 1,254 to 1,264).
+- **One caller at a time, the gateway adds about 3 milliseconds** (the first row of
+  "What the gateway adds"). In that time it checks the key, the free slot, the rate
+  limit and the budget, and writes the usage row and the total. In the run before it
+  was about 2 milliseconds. The control row was slower this time too, by less, so I
+  cannot say how much of the difference is the gateway's.
 - **The rate limiter holds under load.** In every run the counts are the expected ones.
   A refused request never reaches the provider, a second project is not affected by the
   one being refused, and every `429` carries `Retry-After`.
-- **One caller at a time, the gateway adds about 2 milliseconds** (the first row of
-  "What the gateway adds"). In that time it checks the key, the rate limit and the
-  budget, and writes the usage row and the total.
-- **200 is no longer the most calls in flight.** With 300 callers the provider now holds
-  300 calls at once where it held 200, and the gateway passes on all 150 requests a
-  second that the provider can answer. With 2,000 callers it holds 2,000.
-- **At 2,000 calls in flight the gateway needs more memory than its container has.** It
-  passes on about 800 requests a second where the provider alone answers 1,000, it is
-  paused in about half of all periods for having used its 2 CPUs, and its memory stands
-  at the container's limit. The kernel did not kill it in any run, but that says less
-  than it seems to. Docker lets this container swap, and the run did not record whether
-  it did. When I ran the step again by hand, it did: the kernel was moving the gateway's
-  memory to disk to keep it at the limit. On a host without swap the gateway would
-  probably be killed instead; I have not tested that. This test does not go higher, so
-  it does not show where the gateway breaks.
-- **This run cannot say whether virtual threads changed throughput.** With a provider
-  that answers at once, the gateway did a quarter to a half more requests per second
-  than in the run before. But the control rows, which do not pass through the gateway,
-  rose by about as much, so the machine was faster this time.
-- **The gateway's own CPUs are what stops throughput, not the database**, as in the run
+- **The gateway's own CPUs are what stops throughput, not the database**, as in the runs
   before. From 4 callers up the gateway uses its 2 CPUs and the database about half of
   its own, and more callers bring no more requests per second, only longer waits.
 - **Requests do not get slower as a project's usage log grows.** The second half of
   each measured minute is as fast as the first.
-- **A few requests straight to the fake provider failed at 2,000 callers**: 2 and 11 of
-  60,000 in two of the three runs, none in the first. The gateway is not on that path;
-  the failure is between k6 and the fake provider. I have not found the cause. Through
-  the gateway no request failed in any step.
+- **A few requests straight to the fake provider failed at 2,000 callers**: 7, 3 and 4
+  of 60,000 in the three runs. In one run the fake provider also counted 2,001 calls at
+  once from 2,000 callers. The gateway is not on that path; both are between k6 and the
+  fake provider. I have not found the cause of the failures. The count I think I
+  understand: the fake provider takes a call off its count just after it has sent the
+  answer, and a caller can be back before that. Through the gateway no request failed
+  in any step.
 
 ## Known limitations
 
@@ -525,19 +646,22 @@ are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
 hand in the database leaves the total as it was, and nothing recomputes it.
 
-**The load test's numbers predate the cap on calls in flight.** The run under
-[Load test](#load-test) is of commit `92a3e6d`, which had no cap. There, with 1 GB for
-the gateway's container, 2,000 calls in flight brought its memory to the container's
-limit. It was not killed, but it was not within its limit either: Docker lets that
-container swap, and a check by hand after the run showed the kernel moving the gateway's
-memory to disk at that load. The run itself did not record swap, so the tables have no
-figure for it. The cap now keeps that step at 500 calls in flight. How much memory the
-gateway uses at 500 has not been measured yet: the default is half of 1,000, the highest
-number I measured by hand at which the container stayed within its limit without
-swapping (`DEVLOG.md`, Phase 10). The image has also changed since that run: the JVM's
-heap may now take 60 % of the container's memory, where it took 75 %. A rerun with the
-cap and the smaller heap, in a container that may not swap, is the last step of this
-phase.
+**At the default cap, a gateway with 1 GB has little memory to spare.** In the load
+test's step with 2,000 callers, the gateway holds 500 calls in flight and refuses 860 to
+990 a second. Its container then had up to 848, 898 and 964 MiB in use in the three
+runs, of 1,024 (see [Load test](#load-test)). It could not swap, it never reached the
+limit and it was not killed. But the highest run was 60 MiB short of the limit, and the
+test's calls are the smallest there are. The JVM's heap cannot grow past 60 % of the
+container's memory, so the heap alone cannot fill it. What the JVM uses outside the heap
+has no limit set, and I have not measured how large it gets in that step. A gateway with
+larger calls, or with less than 1 GB, should have a lower `LLMUX_CALLS_IN_FLIGHT_MAX`:
+with 300 calls in flight and nobody refused, the same container had up to 586 MiB in
+use.
+
+**Outside the load test, the gateway's container may swap.** `compose.yaml` gives the
+gateway 1 GB and does not forbid swap, so on a machine with swap Docker lets the
+container swap out as much again. A gateway that needs more than 1 GB is then slowed
+down, not stopped. Only the load test's own stack forbids swap.
 
 **The cap on calls in flight is one number for all projects.** A project whose rate
 limit lets it start enough calls can hold every slot, and the other projects are then

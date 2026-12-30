@@ -1247,3 +1247,55 @@ swap and the limit part of every run.
 - By hand, the real `compose.yaml` with a made-up `.env` that sets only the budget
   variable: the container gets it, and the others are not set in it.
 - Not checked in a running container. The image was not rebuilt for this step.
+
+### Step 4: the load test with the cap, and no swap
+
+**Decisions**
+- The gateway's container in the load test has `memswap_limit` equal to `mem_limit`,
+  which is how Docker is told "no swap". `run.sh` reads the container's swap limit and
+  stops unless it is 0.
+- After every step `run.sh` writes what the kernel has counted for the container since
+  it started: the most memory in use at any moment, times its memory reached the limit,
+  the most swap, kills. These only grow, so the last step's file is the whole run's.
+- The step with 2,000 callers through the gateway now runs against the default cap. A
+  refused caller waits `Retry-After` plus a random part of a second, as the README tells
+  callers to. Answers and refusals are counted apart, and the tables for calls in flight
+  count answers only.
+- The comparison says by itself that the two runs differ in more than the gateway,
+  because the line for the limits in `environment.txt` now says "no swap".
+- `report.py` changed the calls-in-flight table of every comparison, so I regenerated
+  the two older ones as well. Their numbers are the same; they gained the memory columns.
+
+**Measured** (`loadtest/results/2026-12-30-4689f84/`, three runs, commit `4689f84`)
+- 2,000 callers: the provider had 500 calls at once in every run. 250, 249 and 238
+  answers a second of 250 possible. 860 to 990 refusals a second, all with `503`,
+  `at_capacity` and `Retry-After`. Nothing else came back, nothing failed.
+- A refusal: p50 about 1 ms; p95 39, 87 and 568 ms in the three runs.
+- Memory: the most in use at any moment 898, 848 and 964 MiB of 1,024. Limit reached 0
+  times, swap 0, kills 0. Up to the step before, the most was 572 to 586 MiB.
+- Throughput with a provider that answers at once: the first run was 20 to 40 % faster
+  than the other two from 4 callers up, control rows too. The machine, not the gateway.
+
+**Not as expected**
+- I had put the memory at 500 calls in flight well under 900 MiB: the hand measurements
+  were 577 MiB at 300 calls and 873 to 888 at 1,000. The capped step used 848 to 964.
+  It differs from those measurements in two ways: 1,500 more callers are connected, and
+  the gateway refuses about 1,000 calls a second. I have not measured which of the two
+  costs the memory, or whether it is heap or not.
+- By the figures from before the change, a full heap (616 MiB) plus what the JVM had
+  outside it then (262 to 292) plus the kernel's own count (5 to 34) is 883 to 942 MiB.
+  One run reached 964. So the JVM used more outside the heap in this step than in the
+  ones I measured by hand. Nothing limits that part.
+- So the default of 500 held in this test, and its margin is smaller than I said it
+  would be. Whether to keep it is open; the README lists it under Known limitations.
+
+**Learned**
+- `memswap_limit` is memory and swap added together, not swap alone. Equal to
+  `mem_limit` means no swap; left out means "as much swap again".
+- The kernel keeps a high-water mark for a container (`memory.peak`) and counts how
+  often it had to free memory because the container was at its limit (`memory.events`,
+  the line `max`). A reading in the middle of a step can miss a peak; these cannot.
+- A closed-loop load test needs callers that behave. Without the wait after a `503`,
+  the refused callers would send as fast as the gateway can refuse.
+- A bound on the heap is not a bound on the process. `MaxRAMPercentage` limits the
+  heap only.

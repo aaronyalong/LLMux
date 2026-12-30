@@ -69,6 +69,12 @@ def gateway_memory(run, name):
     return run.get(name + ".cpu", {}).get("gatewayMemory")
 
 
+def memory_so_far(run, name):
+    """What the kernel had counted for the gateway's container by the end of a step, or
+    None for results from before run.sh recorded that."""
+    return run.get(name + ".memory")
+
+
 # The steps that measure calls in flight: the ending of their names, for results that have them.
 def in_flight_steps(runs):
     return [ending for ending in ("", "-c2000") if all("inflight-gateway" + ending in run for run in runs)]
@@ -76,6 +82,41 @@ def in_flight_steps(runs):
 
 def per_second(run, name):
     return value(run, name, "http_reqs" + MEASURED, "count") / run[name]["config"]["measuredSeconds"]
+
+
+def waits_when_full(run, name):
+    """Whether the callers of a step wait and send again when the gateway refuses them
+    for being full. Such a step has counts of its own, because k6's own mix the answers
+    with the refusals."""
+    return run[name]["config"].get("whenFull") == "wait"
+
+
+def answered_per_second(run, name):
+    """Calls that came back with the fake provider's answer, per measured second."""
+    answered = (value(run, name, "full_answered", "count") if waits_when_full(run, name)
+                else value(run, name, "checks" + MEASURED, "passes"))
+    return answered / run[name]["config"]["measuredSeconds"]
+
+
+def refused_per_second(run, name):
+    return value(run, name, "full_refused", "count") / run[name]["config"]["measuredSeconds"]
+
+
+def answer_time(run, name, field):
+    """How long an answered call took. Refusals are left out where they are expected."""
+    metric = "full_answered_duration" if waits_when_full(run, name) else "http_req_duration" + MEASURED
+    return value(run, name, metric, field)
+
+
+def swap_allowed(so_far):
+    limit = so_far["swapLimitBytes"]
+    if limit == 0:
+        return "no swap"
+    return "swap without a limit" if limit is None else f"{number(limit / 2**20, 0)} MiB of swap"
+
+
+WAITING = ("A caller that is refused with `503` because the gateway is full waits as long as `Retry-After` says "
+           "plus a random part of a second, then sends again.")
 
 
 def number(n, digits):
@@ -115,9 +156,16 @@ def build(results):
     config = runs[0]["gateway-c1"]["config"]
     out = []
 
+    def counts(name, metric, field="count"):
+        return each([value(run, name, metric, field) for run in runs])
+
+    # The counters only grow, so the last step's reading is the reading of the whole run.
+    whole_run = [memory_so_far(run, "inflight-gateway" + (in_flight_steps(runs) or [""])[-1]) for run in runs]
+    no_swap = all(whole_run) and all(m["swapLimitBytes"] == 0 for m in whole_run)
+
     out.append(f"Measured {environment['date (UTC)'][:10]} on {environment['cpu']}, {environment['memory']}, "
                f"with everything on that one machine. {environment['gateway'].capitalize()}. "
-               f"The gateway's container had 2 CPUs and 1 GB. {len(runs)} "
+               f"The gateway's container had {'2 CPUs, 1 GB and no swap' if no_swap else '2 CPUs and 1 GB'}. {len(runs)} "
                f"{'run' if len(runs) == 1 else 'runs'} from an empty database; each number is from "
                f"{config['measuredSeconds']} seconds of load after {config['warmupSeconds']} seconds of warm-up. "
                + ("A cell shows the median of the runs, with the lowest and highest run in brackets."
@@ -165,10 +213,15 @@ def build(results):
                       "p50 ms, first half", "p50 ms, second half", "Failed requests, per run"], rows))
 
     delay = runs[0]["inflight-gateway"]["config"]["fakeDelayMs"]
+    full_steps = [name for name in ("inflight-gateway" + ending for ending in in_flight_steps(runs))
+                  if all(waits_when_full(run, name) for run in runs)]
     out.append(f"**Calls in flight.** The fake provider takes {delay / 1000:g} seconds to answer and all callers "
                "wait at the same time. \"Paused\" is as in the table above. \"Gateway memory\" is what the kernel counted for the gateway's container "
                "in the middle of the measured time. It includes memory the JVM took earlier in the run and has "
-               "kept.")
+               "kept."
+               + (" In a row that says \"callers wait when it is full\" there are more callers than the gateway "
+                  f"takes calls at once. {WAITING} \"Answered/s\" and the two times count only the calls that "
+                  "were answered." if full_steps else ""))
     rows = []
     memory_limit = None
     for ending in in_flight_steps(runs):
@@ -176,9 +229,9 @@ def build(results):
             name = f"inflight-{target}{ending}"
 
             def stat(field):
-                return cell([value(run, name, "http_req_duration" + MEASURED, field) for run in runs])
+                return cell([answer_time(run, name, field) for run in runs])
 
-            cpus, paused, memory = "-", "-", "-"
+            cpus, paused, memory, refused = "-", "-", "-", "-"
             if target == "gateway":
                 used = [run[name + ".cpu"]["gateway"] for run in runs]
                 cpus = cell([c["cpuSeconds"] / c["seconds"] for c in used], 2)
@@ -189,20 +242,53 @@ def build(results):
                     memory_limit = recorded[0]["limitBytes"] / 2**20
                 else:
                     memory = "not recorded"
+            if name in full_steps:
+                label += ", callers wait when it is full"
+                refused = cell([refused_per_second(run, name) for run in runs])
             rows.append([number(runs[0][name]["config"]["callers"], 0), label,
-                         cell([per_second(run, name) for run in runs]), stat("med"), stat("p(95)"),
+                         cell([answered_per_second(run, name) for run in runs]), stat("med"), stat("p(95)"), refused,
                          each([value(run, name, "fake_max_in_flight", "value") for run in runs]), cpus, paused,
                          memory,
                          each([value(run, name, "checks" + MEASURED, "fails") for run in runs])])
-    out.append(table(["Callers", "Path", "Requests/s", "p50 ms", "p95 ms",
+    out.append(table(["Callers", "Path", "Answered/s", "p50 ms", "p95 ms", "Refused with 503, per second",
                       "Most calls at the provider at once, per run", "Gateway CPUs", "Gateway paused",
                       "Gateway memory, MiB",
                       "Failed requests, per run"], rows))
-    if memory_limit:
+    if memory_limit and all(whole_run):
+        out.append(f"The gateway's container may use {number(memory_limit, 0)} MiB of memory and "
+                   f"{swap_allowed(whole_run[0])}. What the kernel had counted for it by the end of each run, over "
+                   "all the steps:")
+        out.append(table(["Reading", "Per run"], [
+            ["the most memory it had in use at any moment, MiB", each([m["peakBytes"] / 2**20 for m in whole_run])],
+            ["times its memory reached the limit", each([m["timesAtLimit"] for m in whole_run])],
+            ["the most swap it had in use at any moment, MiB", each([m["swapPeakBytes"] / 2**20 for m in whole_run])],
+            ["times the kernel killed the gateway for going over the limit",
+             each([m["killedForMemory"] for m in whole_run])],
+        ]))
+    elif memory_limit:
         last = "inflight-gateway" + in_flight_steps(runs)[-1]
         out.append(f"The gateway's container may use {number(memory_limit, 0)} MiB. Times the kernel had killed "
                    "the gateway for going over that by the end of each run: "
                    + each([gateway_memory(run, last)["killedForMemory"] for run in runs]) + ".")
+
+    for name in full_steps:
+        step = runs[0][name]["config"]
+        at_most = step["cap"] * step["measuredSeconds"] * 1000 / step["fakeDelayMs"]
+        out.append(f"**When the gateway is full.** The step with {number(step['callers'], 0)} callers through the "
+                   f"gateway, which takes {number(step['cap'], 0)} calls at once. The counts are of the "
+                   f"{step['measuredSeconds']} measured seconds, except the provider's, which is of the whole "
+                   "step. These are counts, so every run is shown.")
+        out.append(table(["Check", "Expected", "Counted, per run"], [
+            ["calls answered", f"{number(at_most, 0)} at most: {number(step['cap'], 0)} every "
+                               f"{step['fakeDelayMs'] / 1000:g} seconds", counts(name, "full_answered")],
+            ["calls refused with 503 and the code `at_capacity`", "the rest", counts(name, "full_refused")],
+            ["refusals without a Retry-After header", "0", counts(name, "full_refused_without_retry_after")],
+            ["answered in any other way", "0", counts(name, "full_other")],
+            ["most calls at the provider at once", number(step["cap"], 0), counts(name, "fake_max_in_flight", "value")],
+        ]))
+        out.append("Time to answer a refused call (503): p50 "
+                   + cell([value(run, name, "full_refused_duration", "med") for run in runs], 2) + " ms, p95 "
+                   + cell([value(run, name, "full_refused_duration", "p(95)") for run in runs], 2) + " ms.")
 
     burst = runs[0]["limiter-burst"]["config"]
     steady = runs[0]["limiter-steady"]["config"]
@@ -213,9 +299,6 @@ def build(results):
     out.append("**Rate limiter.** A new project each time, with the default limits: a bucket of "
                f"{burst['bucket']} requests, refilled at {steady['refillPerMinute']} a minute. These are counts, "
                "so every run is shown.")
-
-    def counts(name, metric, field="count"):
-        return each([value(run, name, metric, field) for run in runs])
 
     rows = [
         [f"{burst['requestsAtOnce']} requests at the same moment: answered", str(burst["bucket"]),
@@ -317,8 +400,17 @@ def compare(earlier, later):
         rows.append([str(callers)] + both(lambda run: per_second(run, name)) + both(duration(name, "med"), 2))
     out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after"], rows))
 
+    def full_steps(runs):
+        return [name for name in ("inflight-gateway" + ending for ending in in_flight_steps(runs))
+                if all(waits_when_full(run, name) for run in runs)]
+
+    sides = (("before", before), ("after", after))
     out.append("**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same "
-               "time. The counts are shown for every run.")
+               "time. \"Gateway memory\" is what the kernel counted for the gateway's container in the middle of "
+               "the measured time. The counts are shown for every run."
+               + (" Where a cell says \"callers wait\", there were more callers than the gateway took calls at "
+                  f"once. {WAITING} \"Answered/s\" and the p50 count only the calls that were answered there."
+                  if any(full_steps(runs) for _, runs in sides) else ""))
     rows = []
     for ending in ("", "-c2000"):
         name = "inflight-gateway" + ending
@@ -326,18 +418,70 @@ def compare(earlier, later):
         if not measured:
             continue
 
-        def either(numbers, digits=0):
+        def either(numbers):
             """Two cells, before and after, for a step that one of the two may not have."""
-            return [numbers(runs, digits) if runs in measured else "not measured" for runs in (before, after)]
+            return [numbers(runs) if runs in measured else "not measured" for runs in (before, after)]
+
+        def answered(runs):
+            return (cell([answered_per_second(run, name) for run in runs])
+                    + (", callers wait" if name in full_steps(runs) else ""))
+
+        def memory(runs):
+            recorded = [gateway_memory(run, name) for run in runs]
+            return cell([m["bytes"] / 2**20 for m in recorded]) if all(recorded) else "not recorded"
 
         rows.append([number(measured[0][0][name]["config"]["callers"], 0)]
-                    + either(lambda runs, digits: cell([per_second(run, name) for run in runs], digits))
-                    + either(lambda runs, digits: cell([duration(name, "med")(run) for run in runs], digits))
-                    + either(lambda runs, digits: each([value(run, name, "fake_max_in_flight", "value")
-                                                        for run in runs])))
-    out.append(table(["Callers", "Requests/s before", "Requests/s after", "p50 ms before", "p50 ms after",
-                      "Most calls at the provider at once before", "Most calls at the provider at once after"],
+                    + either(answered)
+                    + either(lambda runs: cell([answer_time(run, name, "med") for run in runs]))
+                    + either(lambda runs: each([value(run, name, "fake_max_in_flight", "value") for run in runs]))
+                    + either(memory))
+    out.append(table(["Callers", "Answered/s before", "Answered/s after", "p50 ms before", "p50 ms after",
+                      "Most calls at the provider at once before", "Most calls at the provider at once after",
+                      "Gateway memory, MiB before", "Gateway memory, MiB after"],
                      rows))
+
+    for side, runs in sides:
+        for name in full_steps(runs):
+            step = runs[0][name]["config"]
+            out.append(f"**Refusals {side}**, in the step with {number(step['callers'], 0)} callers: "
+                       + cell([refused_per_second(run, name) for run in runs])
+                       + " calls a second were refused with `503`. A refusal took p50 "
+                       + cell([value(run, name, "full_refused_duration", "med") for run in runs], 2) + " ms, p95 "
+                       + cell([value(run, name, "full_refused_duration", "p(95)") for run in runs], 2) + " ms. "
+                       "Refusals without a `Retry-After` header, per run: "
+                       + each([value(run, name, "full_refused_without_retry_after", "count") for run in runs])
+                       + ". Calls answered in any other way, per run: "
+                       + each([value(run, name, "full_other", "count") for run in runs]) + ".")
+
+    # The whole run's memory, where it was recorded: the counters only grow, so the last
+    # step's reading covers every step before it.
+    def whole_run(runs):
+        steps = in_flight_steps(runs)
+        readings = [memory_so_far(run, "inflight-gateway" + steps[-1]) for run in runs] if steps else [None]
+        return readings if all(readings) else None
+
+    def killed(runs):
+        """From the last step's reading in the middle, which older results have too."""
+        steps = in_flight_steps(runs)
+        recorded = [gateway_memory(run, "inflight-gateway" + steps[-1]) for run in runs] if steps else [None]
+        return each([m["killedForMemory"] for m in recorded]) if all(recorded) else "not recorded"
+
+    if any(whole_run(runs) for _, runs in sides):
+        def reading(text):
+            return [text(whole_run(runs)) if whole_run(runs) else "not recorded" for _, runs in sides]
+
+        out.append("**The memory of the gateway's container over a whole run**, as the kernel had counted it by "
+                   "the end of each run.")
+        out.append(table(["Reading", "Before", "After"], [
+            ["what it could use besides its 1 GB"] + reading(lambda readings: swap_allowed(readings[0])),
+            ["the most memory it had in use at any moment, MiB, per run"]
+            + reading(lambda readings: each([m["peakBytes"] / 2**20 for m in readings])),
+            ["times its memory reached the limit, per run"]
+            + reading(lambda readings: each([m["timesAtLimit"] for m in readings])),
+            ["the most swap it had in use at any moment, MiB, per run"]
+            + reading(lambda readings: each([m["swapPeakBytes"] / 2**20 for m in readings])),
+            ["times the kernel killed the gateway for going over the limit, per run"] + [killed(runs) for _, runs in sides],
+        ]))
 
     return "\n\n".join(out) + "\n"
 

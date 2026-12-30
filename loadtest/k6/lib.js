@@ -64,6 +64,20 @@ export function fromTheFake(response) {
   return response.status === 200 && response.body.includes(MARKER);
 }
 
+// Whether the gateway refused a call because as many are in flight as it allows: 503
+// as problem JSON with the code "at_capacity". The gateway has other 503s; they do not count.
+export function refusedAsFull(response) {
+  if (response.status !== 503) {
+    return false;
+  }
+  try {
+    return response.json('code') === 'at_capacity';
+  }
+  catch (notJson) {
+    return false;
+  }
+}
+
 // Sets how long the fake provider waits before each answer, and zeroes its counters.
 export function prepareFake(delayMs) {
   const set = http.post(`${FAKE}/_fake/delay?ms=${delayMs}`);

@@ -7,9 +7,16 @@
 //   DELAY_MS   how long the fake provider waits before each answer
 //   WARMUP_S   seconds of load that are thrown away, so that the JVM's compiler has done its work
 //   MEASURE_S  seconds of load that are measured
-import { check } from 'k6';
+//   WHEN_FULL  "wait" for a step with more callers than the gateway takes calls at once.
+//              A caller that is refused with 503 because the gateway is full then waits
+//              as long as Retry-After says plus a random part of a second, which is what
+//              the README tells callers to do, and sends again. Answers and refusals
+//              are counted apart. Left out, a refusal is a failed request like any other.
+//   CAP        with WHEN_FULL: how many calls the gateway takes at once. Only written
+//              to the result file, as what the provider's count is expected to be.
+import { check, sleep } from 'k6';
 import exec from 'k6/execution';
-import { Gauge, Trend } from 'k6/metrics';
+import { Counter, Gauge, Trend } from 'k6/metrics';
 import * as lib from './lib.js';
 
 const NAME = __ENV.NAME;
@@ -18,6 +25,8 @@ const VUS = Number(__ENV.VUS);
 const DELAY_MS = Number(__ENV.DELAY_MS || 0);
 const WARMUP_S = Number(__ENV.WARMUP_S);
 const MEASURE_S = Number(__ENV.MEASURE_S);
+const WAIT_WHEN_FULL = __ENV.WHEN_FULL === 'wait';
+const CAP = Number(__ENV.CAP || 0);
 // Long enough for the last warm-up requests to finish before measuring starts.
 const GAP_S = 5;
 
@@ -48,6 +57,16 @@ const firstHalf = new Trend('measure_first_half_duration', true);
 const secondHalf = new Trend('measure_second_half_duration', true);
 const fakeRequests = new Gauge('fake_requests');
 const fakeMaxInFlight = new Gauge('fake_max_in_flight');
+// Only for a step whose callers wait when the gateway is full, and only of its measured
+// part. In such a step k6's own request counts and times mix answers with refusals.
+const full = WAIT_WHEN_FULL ? {
+  answered: new Counter('full_answered'),
+  refused: new Counter('full_refused'),
+  noRetryAfter: new Counter('full_refused_without_retry_after'),
+  other: new Counter('full_other'),
+  answeredDuration: new Trend('full_answered_duration', true),
+  refusedDuration: new Trend('full_refused_duration', true),
+} : null;
 
 export function setup() {
   lib.prepareFake(DELAY_MS);
@@ -61,10 +80,42 @@ export function setup() {
 
 export function call(data) {
   const response = (TARGET === 'gateway') ? lib.chat(data.key) : lib.direct();
+  if (WAIT_WHEN_FULL) {
+    answeredOrRefused(response);
+    return;
+  }
   check(response, { 'answered by the fake provider': lib.fromTheFake });
   if (exec.scenario.name === 'measure') {
     const sinceStartMs = Date.now() - exec.scenario.startTime;
     ((sinceStartMs < MEASURE_S * 500) ? firstHalf : secondHalf).add(response.timings.duration);
+  }
+}
+
+// One call of a step in which the gateway is expected to be full most of the time.
+function answeredOrRefused(response) {
+  const answered = lib.fromTheFake(response);
+  const refused = !answered && lib.refusedAsFull(response);
+  const retryAfter = response.headers['Retry-After'];
+  check(response, { 'answered by the fake provider, or refused because the gateway is full': () => answered || refused });
+  if (exec.scenario.name === 'measure') {
+    // Every counter gets a 0 or a 1, so that one that stays at zero is in the result file too.
+    full.answered.add(answered ? 1 : 0);
+    full.refused.add(refused ? 1 : 0);
+    full.noRetryAfter.add((refused && !retryAfter) ? 1 : 0);
+    full.other.add((answered || refused) ? 0 : 1);
+    if (answered) {
+      const sinceStartMs = Date.now() - exec.scenario.startTime;
+      ((sinceStartMs < MEASURE_S * 500) ? firstHalf : secondHalf).add(response.timings.duration);
+      full.answeredDuration.add(response.timings.duration);
+    }
+    else if (refused) {
+      full.refusedDuration.add(response.timings.duration);
+    }
+  }
+  if (!answered) {
+    // Retry-After is a whole number of seconds. Without the header, a second: a caller
+    // must never come straight back.
+    sleep((Number(retryAfter) || 1) + Math.random());
   }
 }
 
@@ -76,5 +127,9 @@ export function teardown() {
 
 export function handleSummary(data) {
   const config = { target: TARGET, callers: VUS, fakeDelayMs: DELAY_MS, warmupSeconds: WARMUP_S, measuredSeconds: MEASURE_S };
+  if (WAIT_WHEN_FULL) {
+    config.whenFull = 'wait';
+    config.cap = CAP;
+  }
   return lib.resultFile(NAME, config, data);
 }

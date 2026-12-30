@@ -27,9 +27,9 @@
 | 16 | 24,626 (24,311 to 24,636) | 33,629 (33,602 to 33,944) | 0.45 (0.45 to 0.46) | 0.32 (0.32 to 0.33) |
 | 64 | 22,704 (22,499 to 22,997) | 32,122 (31,517 to 32,609) | 1.96 (1.93 to 1.97) | 1.40 (1.37 to 1.43) |
 
-**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. The counts are shown for every run.
+**Calls in flight.** The fake provider takes 2 seconds to answer and all callers wait at the same time. "Gateway memory" is what the kernel counted for the gateway's container in the middle of the measured time. The counts are shown for every run.
 
-| Callers | Requests/s before | Requests/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after |
-|---|---|---|---|---|---|---|
-| 300 | 102 (102 to 102) | 150 (150 to 150) | 2,413 (2,316 to 2,541) | 2,017 (2,016 to 2,025) | 200, 200, 200 | 300, 300, 300 |
-| 2,000 | not measured | 816 (812 to 820) | not measured | 2,446 (2,429 to 2,465) | not measured | 2,000, 2,000, 2,000 |
+| Callers | Answered/s before | Answered/s after | p50 ms before | p50 ms after | Most calls at the provider at once before | Most calls at the provider at once after | Gateway memory, MiB before | Gateway memory, MiB after |
+|---|---|---|---|---|---|---|---|---|
+| 300 | 102 (102 to 102) | 150 (150 to 150) | 2,413 (2,316 to 2,541) | 2,017 (2,016 to 2,025) | 200, 200, 200 | 300, 300, 300 | not recorded | 579 (571 to 581) |
+| 2,000 | not measured | 816 (812 to 820) | not measured | 2,446 (2,429 to 2,465) | not measured | 2,000, 2,000, 2,000 | not measured | 1,021 (1,018 to 1,021) |

@@ -74,6 +74,11 @@ services:
     # The numbers in the README are for a gateway with this much: 2 CPUs and 1 GB.
     cpus: 2
     mem_limit: 1g
+    # Memory and swap together, so the same number as mem_limit means no swap at all.
+    # Without this line Docker lets the container swap out as much again as its memory
+    # limit, and a gateway that needs more than 1 GB is slowed down instead of stopped:
+    # the kernel moves its memory to disk, and the run looks as if 1 GB had been enough.
+    memswap_limit: 1g
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/ping"]
       interval: 2s
