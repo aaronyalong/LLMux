@@ -1,5 +1,7 @@
 package com.aaronyalong.llmux.budget;
 
+import java.time.Clock;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,8 +19,8 @@ public class BudgetConfig {
 	public static final int INTERCEPTOR_ORDER = RateLimitConfig.INTERCEPTOR_ORDER + 1;
 
 	@Bean
-	BudgetService budgetService(UsageRecordRepository usageRecords, BudgetProperties props) {
-		return new BudgetService(usageRecords, props);
+	BudgetService budgetService(UsageRecordRepository usageRecords, BudgetProperties props, Clock clock) {
+		return new BudgetService(usageRecords, props, clock);
 	}
 
 	@Bean

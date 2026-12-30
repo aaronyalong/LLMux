@@ -27,6 +27,7 @@ import com.aaronyalong.llmux.FakeHttpServer;
 import com.aaronyalong.llmux.ProviderFixtures;
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.UsageTotals;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.project.Project;
 import com.aaronyalong.llmux.project.ProjectRepository;
@@ -115,7 +116,7 @@ class ChatFallbackTests {
 
 	@AfterEach
 	void emptyTheTablesAndTheFakeServers() {
-		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
+		UsageTotals.checkThenEmptyTheTables(jdbc);
 		claudeApi.reset();
 		ollama.reset();
 	}

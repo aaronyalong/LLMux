@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.UsageTotals;
 import com.aaronyalong.llmux.chat.ChatResponse;
 import com.aaronyalong.llmux.chat.StopReason;
 import com.aaronyalong.llmux.provider.ProviderChain;
@@ -62,7 +63,7 @@ class AdminEndpointsTests {
 
 	@AfterEach
 	void emptyTheTables() {
-		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
+		UsageTotals.checkThenEmptyTheTables(jdbc);
 	}
 
 	private MvcTestResult call(HttpMethod method, String uri, String bearer, String json) {

@@ -2,6 +2,7 @@ package com.aaronyalong.llmux.usage;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.project.Project;
@@ -73,9 +74,16 @@ public class UsageRecord {
 	protected UsageRecord() {
 	}
 
-	/** The project is taken from the key, so the two columns cannot disagree. */
+	/**
+	 * The project is taken from the key, so the two columns cannot disagree.
+	 *
+	 * @param createdAt when the call was answered. It is cut to microseconds, which is
+	 * what PostgreSQL stores, so that this object and its row hold the same moment. The
+	 * month the cost is added to is worked out from it, and a moment that the database
+	 * rounded up across midnight on the last day of a month would count in the wrong one.
+	 */
 	UsageRecord(ApiKey apiKey, String provider, String model, long inputTokens, long outputTokens,
-			BigDecimal costUsd, long durationMs, boolean interrupted) {
+			BigDecimal costUsd, long durationMs, boolean interrupted, Instant createdAt) {
 		this.apiKey = apiKey;
 		this.project = apiKey.getProject();
 		this.provider = provider;
@@ -85,7 +93,7 @@ public class UsageRecord {
 		this.costUsd = costUsd;
 		this.durationMs = durationMs;
 		this.interrupted = interrupted;
-		this.createdAt = Instant.now();
+		this.createdAt = createdAt.truncatedTo(ChronoUnit.MICROS);
 	}
 
 	public Long getId() {

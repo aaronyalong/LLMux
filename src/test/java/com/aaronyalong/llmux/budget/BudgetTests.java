@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.UsageTotals;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.chat.ChatResponse;
@@ -72,7 +73,7 @@ class BudgetTests {
 
 	@AfterEach
 	void emptyTheTables() {
-		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
+		UsageTotals.checkThenEmptyTheTables(jdbc);
 	}
 
 	private void aProviderAnswersWithModel(String model) {
@@ -96,12 +97,20 @@ class BudgetTests {
 		projects.save(project);
 	}
 
-	/** A usage row written directly, at a time given as an SQL expression. */
+	/**
+	 * A usage row written directly, at a time given as an SQL expression, and its cost
+	 * added to the total of that month as the application would have done.
+	 */
 	private void insertUsage(String createdAtSql, String costUsd) {
 		jdbc.sql("""
 				INSERT INTO usage_log (project_id, api_key_id, provider, model, input_tokens, output_tokens, cost_usd, duration_ms, created_at)
 				VALUES (?, ?, 'claude', 'claude-opus-5-6', 1, 1, ?::numeric, 1, %s)
 				""".formatted(createdAtSql)).params(alfred.getId(), alfredKey.id(), costUsd).update();
+		jdbc.sql("""
+				INSERT INTO project_monthly_spend (project_id, month, cost_usd)
+				VALUES (?, date_trunc('month', (%s) AT TIME ZONE 'UTC')::date, ?::numeric)
+				ON CONFLICT (project_id, month) DO UPDATE SET cost_usd = project_monthly_spend.cost_usd + EXCLUDED.cost_usd
+				""".formatted(createdAtSql)).params(alfred.getId(), costUsd).update();
 	}
 
 	@Test

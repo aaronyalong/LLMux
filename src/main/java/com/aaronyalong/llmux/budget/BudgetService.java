@@ -1,17 +1,19 @@
 package com.aaronyalong.llmux.budget;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
-import java.time.YearMonth;
 import java.time.ZoneOffset;
 
 import com.aaronyalong.llmux.project.Project;
+import com.aaronyalong.llmux.usage.MonthlySpend;
 import com.aaronyalong.llmux.usage.UsageRecordRepository;
 
 /**
- * Monthly budgets. What a project has spent is not kept anywhere as a running total:
- * it is the sum of that project's usage rows for the month, read from PostgreSQL each
- * time, so there is a single record of the money and nothing to drift out of step.
+ * Monthly budgets. What a project has spent is read here as the sum of that project's
+ * usage rows for the month, on every request. That gets slower as the rows pile up.
+ * A running total is kept in {@code project_monthly_spend} since migration V8
+ * ({@link MonthlySpend}); this class does not read it yet.
  *
  * <p>The check runs before the provider is called, when the cost of the new call is
  * not known yet. A project can therefore go over its budget by the cost of the calls
@@ -23,9 +25,12 @@ public class BudgetService {
 
 	private final BudgetProperties props;
 
-	public BudgetService(UsageRecordRepository usageRecords, BudgetProperties props) {
+	private final Clock clock;
+
+	public BudgetService(UsageRecordRepository usageRecords, BudgetProperties props, Clock clock) {
 		this.usageRecords = usageRecords;
 		this.props = props;
+		this.clock = clock;
 	}
 
 	/** The project's own budget if it has one, the default otherwise. */
@@ -35,7 +40,7 @@ public class BudgetService {
 
 	/** The cost of the project's calls since the first day of this month, 00:00 UTC. */
 	public BigDecimal spentThisMonth(long projectId) {
-		Instant monthStart = YearMonth.now(ZoneOffset.UTC).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+		Instant monthStart = MonthlySpend.monthOf(clock.instant()).atStartOfDay().toInstant(ZoneOffset.UTC);
 		return usageRecords.sumCostSince(projectId, monthStart);
 	}
 

@@ -740,3 +740,78 @@ throwaway secrets)
 **Open, for a later decision**
 - A running total per project and month (in Redis, or a small table) in place of the sum.
 - Virtual threads for request handling, to lift the 200 calls in flight.
+
+## Phase 8: what the load test found (started 2026-12-29)
+
+### Step 1: a running total per project and month, kept next to the usage log
+
+**The cause, confirmed first** (two hand runs with `pg_stat_statements` on a throwaway
+copy of the load-test stack, 16 callers; not part of the repeatable run)
+- The budget check's sum was 95 % of the database's time in the first half of the
+  measured minute and 98 % in the second, at 4.4 ms and 16.8 ms a call. The usage insert
+  took about 0.2 ms and the key lookup under 0.1 ms.
+- The index on `usage_log (project_id, created_at)` has been there since V5. It finds
+  the rows; the sum still reads every one of them.
+- A covering index (`INCLUDE (cost_usd)`) changed nothing: 307 requests a second against
+  331, the sum still 97 to 99 % of the time, and the planner did not use an index-only
+  scan even after `VACUUM`. So an index alone is not the fix.
+
+**Decisions**
+- Migration V8 adds `project_monthly_spend (project_id, month, cost_usd)`, one row per
+  project and UTC month, with the primary key on the first two. `month` is the first day
+  of the month and a CHECK constraint keeps it so.
+- `cost_usd` is `numeric(16, 8)`, the same as in `usage_log`. I had proposed
+  `numeric(20, 8)`; the same type is what was asked for and it cannot round. It holds up
+  to $99,999,999.99999999 a month, which is also the largest budget the admin endpoint
+  accepts.
+- The same migration fills the table from the usage rows that exist, grouped by project
+  and by `date_trunc('month', created_at AT TIME ZONE 'UTC')`.
+- The write: a new bean, `UsageWriter`, with one `@Transactional` method. It inserts the
+  usage row first (`saveAndFlush`) and adds to the total last, so the total's row lock is
+  held only from that statement to the commit.
+- The addition is one SQL statement, `INSERT ... ON CONFLICT DO UPDATE SET cost_usd =
+  cost_usd + EXCLUDED.cost_usd`, not "load, add in Java, save". It also covers the first
+  call of a month.
+- `UsageRecorder` keeps its promise never to throw. It now catches a failure of the
+  whole transaction, and the "Usage not saved" line is as before.
+- A `Clock` bean (`TimeConfig`). `UsageRecorder` and `BudgetService` ask it for the time.
+- A usage row's time is cut to microseconds before it is used, because that is what
+  PostgreSQL stores.
+- The budget check still reads the sum in this step. Switching it is step 2.
+
+**Checked** (repeatable: `./mvnw test`; 316 tests)
+- One rule, in `UsageTotals`: for every project and UTC month the total equals the sum
+  of the usage rows, compared in both directions. The 11 test classes that empty the
+  tables after each test now check the rule first, so every test that writes usage
+  through any path checks it.
+- `MonthlySpendTests`: first call and later calls; two projects; the last nanosecond of
+  December and the first instant of January; a call that cost nothing; 400 calls from 16
+  threads; a total that cannot be updated leaves no usage row; a usage row that cannot be
+  saved leaves no total; the usage INSERT has already run while the call waits for the
+  total's lock.
+- `MonthlySpendMigrationTests`: rows just before and just after two month boundaries in
+  UTC, one written with a `+01:00` offset, one of the smallest amount and one of zero,
+  over three projects, migrated from V7 with Flyway's session set to Auckland time; the
+  five expected totals and no others; an empty usage log; and the type of `cost_usd` is
+  the same in both tables.
+- Each of these changes made a test fail, and was then undone: no `@Transactional`; the
+  total before the usage row; read, add in Java and write back; no cut to microseconds;
+  the backfill without `AT TIME ZONE 'UTC'`.
+
+**Learned**
+- `@Transactional` is done by a proxy around the bean. A call from another bean goes
+  through the proxy; a method calling another method of its own class does not, and gets
+  no transaction. Hence the separate `UsageWriter`.
+- JPA has no "add to this column". `@Modifying` with `nativeQuery = true` runs plain SQL
+  from a Spring Data repository, inside the same transaction as the JPA calls around it.
+- A key of two columns needs a class of its own in JPA (`@EmbeddedId`); a record works.
+- The PostgreSQL driver rounds a Java time to microseconds, it does not cut. Without my
+  own cut, a call at the last nanosecond of December was stored as the first instant of
+  January while its cost went to December's total. The test for it failed exactly so.
+- `@DataJpaTest` wraps each test in a transaction and rolls it back, which hides commits
+  and rollbacks of the code under test. `@Transactional(propagation = NOT_SUPPORTED)` on
+  the test class switches that off.
+- A PostgreSQL sequence does not roll back. That is how a test can see that an INSERT
+  has run in a transaction that is still open.
+- `TRUNCATE` refuses a table that another table references unless that table is named
+  in the same statement, so the new table had to join every test's clean-up.

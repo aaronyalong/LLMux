@@ -1,6 +1,7 @@
 package com.aaronyalong.llmux.usage;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Duration;
 
 import org.slf4j.Logger;
@@ -11,28 +12,33 @@ import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.pricing.PriceTable;
 
 /**
- * Writes the usage log. There is no {@code @Transactional} here: a single
- * {@code save} already runs in a transaction of its own inside the repository.
+ * Records answered calls: prices them and hands them to {@link UsageWriter}, which saves
+ * the usage row and the project's running total in one transaction. The transaction is
+ * there and not here so that this class can catch what goes wrong with it.
  */
 @Service
 public class UsageRecorder {
 
 	private static final Logger log = LoggerFactory.getLogger(UsageRecorder.class);
 
-	private final UsageRecordRepository usageRecords;
+	private final UsageWriter writer;
 
 	private final PriceTable prices;
 
-	UsageRecorder(UsageRecordRepository usageRecords, PriceTable prices) {
-		this.usageRecords = usageRecords;
+	private final Clock clock;
+
+	UsageRecorder(UsageWriter writer, PriceTable prices, Clock clock) {
+		this.writer = writer;
 		this.prices = prices;
+		this.clock = clock;
 	}
 
 	/**
 	 * Saves one answered call. This never throws: by the time it runs the provider has
 	 * answered and the tokens are spent, so a database problem must not cost the caller
 	 * the reply. The numbers go to the error log instead, where they can be recovered.
-	 * Such a call is missing from the usage log, and so from the project's budget.
+	 * Such a call is missing from the usage log and from the project's total for the
+	 * month, and so from its budget.
 	 *
 	 * @param apiKey the key the caller authenticated with; its project is the one charged
 	 * @param provider the provider that answered
@@ -58,8 +64,8 @@ public class UsageRecorder {
 		long durationMs = duration.toMillis();
 		BigDecimal costUsd = prices.costUsd(provider, model, inputTokens, outputTokens);
 		try {
-			usageRecords.save(new UsageRecord(apiKey, provider, model, inputTokens, outputTokens, costUsd, durationMs,
-					interrupted));
+			writer.write(new UsageRecord(apiKey, provider, model, inputTokens, outputTokens, costUsd, durationMs,
+					interrupted, clock.instant()));
 		}
 		catch (RuntimeException ex) {
 			log.error("Usage not saved: api_key_id={} provider={} model={} input_tokens={} output_tokens={} "

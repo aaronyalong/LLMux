@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -23,6 +25,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.TimeConfig;
+import com.aaronyalong.llmux.UsageTotals;
 import com.aaronyalong.llmux.apikey.ApiKey;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
@@ -33,10 +37,13 @@ import com.aaronyalong.llmux.project.ProjectRepository;
 
 /**
  * The persistence slice plus the recorder, against a real PostgreSQL. Each test runs in
- * a transaction that is rolled back; the recorder has no transaction of its own to hide.
+ * a transaction that is rolled back. The writer's own transaction joins that one, so
+ * what these tests cannot show is a rollback or two calls at once; those are in
+ * {@link MonthlySpendTests}.
  */
 @DataJpaTest
-@Import({ TestcontainersConfiguration.class, UsageRecorder.class, ApiKeyService.class, PricingConfig.class })
+@Import({ TestcontainersConfiguration.class, UsageRecorder.class, UsageWriter.class, ApiKeyService.class,
+		PricingConfig.class, TimeConfig.class })
 class UsageRecorderTests {
 
 	@Autowired
@@ -90,6 +97,20 @@ class UsageRecorderTests {
 			assertThat(row.getDurationMs()).isEqualTo(1234);
 			assertThat(row.getCreatedAt()).isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES));
 		});
+	}
+
+	@Test
+	void addsTheCostOfEachCallToTheProjectsTotalForTheMonth() {
+		recorder.record(alfredKey, "claude", "claude-opus-5-6", 12, 34, Duration.ofMillis(5));
+		recorder.recordInterrupted(alfredKey, "claude", "claude-opus-5-6", 12, 1, Duration.ofMillis(5));
+		entityManager.flush();
+
+		// $0.000728 for the complete answer and $0.000068 for the one that was cut short.
+		assertThat(jdbc.sql("SELECT cost_usd FROM project_monthly_spend WHERE project_id = ?")
+			.param(alfred.getId())
+			.query(BigDecimal.class)
+			.single()).isEqualByComparingTo("0.000796");
+		UsageTotals.assertMatchTheUsageLog(jdbc);
 	}
 
 	@Test
@@ -174,12 +195,12 @@ class UsageRecorderTests {
 				""").param(alfred.getId()).update()).withMessageContaining("usage_log_api_key_id_fkey");
 	}
 
-	/** No Spring here: a recorder built by hand around a repository that always fails. */
+	/** No Spring here: a recorder built by hand around a writer that always fails. */
 	@Test
 	void doesNotThrowWhenTheRowCannotBeSaved() {
-		UsageRecordRepository broken = mock(UsageRecordRepository.class);
-		given(broken.save(any())).willThrow(new DataAccessResourceFailureException("database is down"));
-		UsageRecorder recorderWithBrokenDatabase = new UsageRecorder(broken, prices);
+		UsageWriter broken = mock(UsageWriter.class);
+		willThrow(new DataAccessResourceFailureException("database is down")).given(broken).write(any());
+		UsageRecorder recorderWithBrokenDatabase = new UsageRecorder(broken, prices, Clock.systemUTC());
 
 		assertThatCode(() -> recorderWithBrokenDatabase.record(alfredKey, "claude", "claude-opus-5-6", 12, 34,
 				Duration.ofMillis(5)))

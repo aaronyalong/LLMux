@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import com.aaronyalong.llmux.RedisTestcontainersConfiguration;
 import com.aaronyalong.llmux.TestcontainersConfiguration;
+import com.aaronyalong.llmux.UsageTotals;
 import com.aaronyalong.llmux.apikey.ApiKeyService;
 import com.aaronyalong.llmux.apikey.IssuedApiKey;
 import com.aaronyalong.llmux.error.ProviderException;
@@ -74,7 +75,7 @@ class ChatUsageLogTests {
 
 	@AfterEach
 	void emptyTheTables() {
-		jdbc.sql("TRUNCATE usage_log, api_keys, projects").update();
+		UsageTotals.checkThenEmptyTheTables(jdbc);
 	}
 
 	private MvcTestResult postChat(String key, String json) {
