@@ -1299,3 +1299,71 @@ swap and the limit part of every run.
   the refused callers would send as fast as the gateway can refuse.
 - A bound on the heap is not a bound on the process. `MaxRAMPercentage` limits the
   heap only.
+
+### Step 5: what the memory at the cap is made of, and a heap of 50 %
+
+**Measured by hand**, on a throwaway copy of the load test's stack (2 CPUs, 1 GB, no
+swap), the JVM started with native memory tracking and a collection log. Each run: a
+new stack, a short warm-up, 300 callers for 40 seconds, then the capped step as the
+load test runs it (2,000 callers, 30 seconds of warm-up, 60 measured; run d 300
+measured). The kernel's figures were read every 2 seconds and the JVM's own every 10,
+with `jcmd` from a JDK mounted into the container. Not repeatable with `run.sh`.
+
+| Run | Heap share | Heap the JVM had taken, MiB | JVM outside the heap, MiB | Process memory the JVM does not track, MiB | Kernel's count, MiB | Container, highest reading, MiB | Stopped for collection | Refusal p95, ms |
+|---|---|---|---|---|---|---|---|---|
+| a | 60 % | 437 | 260 | 77 | 14 | 797 | 3.8 % | 20 |
+| b | 60 % | 492 | 258 | 87 | 14 | 865 | 3.8 % | 35 |
+| c | 60 % | 616 | 258 | 61 | 15 | 956 | 3.3 % | 20 |
+| d, 5 minutes | 60 % | 518 | 258 | 85 | 14 | 882 | 4.0 % | 19 |
+| e, `MALLOC_ARENA_MAX=2` | 60 % | 609 | 260 | 63 | 15 | 955 | 3.9 % | 86 |
+| f | 50 % | 512 | 258 | 88 | 14 | 880 | 4.1 % | 40 |
+| g | 50 % | 512 | 260 | 63 | 15 | 857 | 4.4 % | 107 |
+
+- Every run: 500 calls at the provider at the most, 248 to 250 answers a second, 978 to
+  1,001 refusals a second, nothing answered in any other way, limit never reached.
+- "JVM outside the heap" is what native memory tracking counts as committed, less the
+  heap: class data 131, compiled code 61 to 63, symbols 42, what the JVM itself
+  allocates 58 to 62, thread stacks 8 to 12, and smaller parts.
+- "Process memory the JVM does not track" is the anonymous memory of the gateway's
+  process as the kernel counts it, less everything native memory tracking counts.
+- The highest reading is of the readings every 2 seconds. The kernel's own high-water
+  mark was about 20 MiB above it in every run, which is the `jcmd` I started in the
+  container: a second small JVM, counted against the same limit.
+
+**Found**
+- The 964 MiB of the load test's third run was a full heap. Run c has it again: heap
+  616, container 956. A full heap of 616 and the other three parts are 950 to 975 MiB.
+- Only the heap differs between runs. The rest was the same in every run and flat over
+  the 5 minutes of run d.
+- The first second of the step sets the heap's size. 2,000 callers arrive at once, a
+  full collection finds 204 to 260 MiB live, and the JVM grows the heap from that. One
+  time it stops at 437 MiB, another time at the maximum. After that, 128 to 158 MiB is
+  live after a full collection, and the heap stays as large as it was.
+- Limiting glibc's malloc arenas to 2 (run e) made no difference I can tell from the
+  difference between two equal runs.
+- With a heap of 50 % it was full in both runs, and the container stayed at 857 and
+  880 MiB.
+
+**Decisions** (approved before the change)
+- The heap's share goes from 60 % to 50 %: 512 MiB of 1 GB. That is twice the most that
+  was live at any moment in these runs (260 MiB), and it leaves about 145 to 165 MiB
+  under the container's limit where 60 % left 50 to 75.
+- No limit on memory outside the heap. Nothing there grew, so a limit would have
+  changed nothing in these runs.
+- The default cap stays at 500.
+- The load test is run again in full as the next step, and that closes the phase.
+
+**Checked**
+- The image as the Dockerfile builds it now, in a container with 1 GB: the JVM
+  reports `MaxRAMPercentage` 50 and a largest heap of 536,870,912 bytes, which is 512 MiB.
+- Not measured here: the load test with this image. Two things the hand runs could not
+  settle are left for it: the p95 of a refusal (40 and 107 ms at 50 %, 19 to 35 ms at
+  60 %, 86 ms in run e) and the time stopped for collection over three full runs.
+
+**Learned**
+- The serial collector sizes the heap after a full collection from what is live at
+  that moment, and it is slow to give memory back. So a short burst decides how much
+  memory the JVM holds for minutes after it.
+- Native memory tracking counts what the JVM asked for, not what the process holds.
+  The difference here was 61 to 88 MiB.
+- A tool started inside a container (`jcmd`, a shell) uses the container's memory.

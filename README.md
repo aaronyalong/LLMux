@@ -576,8 +576,9 @@ it.
   1,024. All of that is from the step with 2,000 callers; up to the step before it, the
   most was 572 to 586 MiB. The run with 964 MiB is also the slow one above. This is more
   than I expected from the measurements by hand before the cap existed, in which no
-  caller was refused (`DEVLOG.md`, Phase 10). I have not measured what the memory in
-  this step is made of. See [Known limitations](#known-limitations).
+  caller was refused (`DEVLOG.md`, Phase 10). A measurement by hand after this run
+  showed what it is made of, and the image has changed because of it. See
+  [Known limitations](#known-limitations).
 - **With 300 callers nothing changed.** The cap is not reached: 150 answers a second,
   as many as the provider gives, and about 570 MiB in the middle of the step, as before.
 - **This run cannot say what the smaller heap did to throughput.** Its three runs differ
@@ -646,17 +647,31 @@ are in `DEVLOG.md` (Phase 8, step 3) and `run.sh` does not repeat them.
 the gateway writes a usage row, and by nothing else. A usage row changed or deleted by
 hand in the database leaves the total as it was, and nothing recomputes it.
 
-**At the default cap, a gateway with 1 GB has little memory to spare.** In the load
-test's step with 2,000 callers, the gateway holds 500 calls in flight and refuses 860 to
-990 a second. Its container then had up to 848, 898 and 964 MiB in use in the three
-runs, of 1,024 (see [Load test](#load-test)). It could not swap, it never reached the
-limit and it was not killed. But the highest run was 60 MiB short of the limit, and the
-test's calls are the smallest there are. The JVM's heap cannot grow past 60 % of the
-container's memory, so the heap alone cannot fill it. What the JVM uses outside the heap
-has no limit set, and I have not measured how large it gets in that step. A gateway with
-larger calls, or with less than 1 GB, should have a lower `LLMUX_CALLS_IN_FLIGHT_MAX`:
-with 300 calls in flight and nobody refused, the same container had up to 586 MiB in
-use.
+**The load test's numbers are of an image with a larger heap.** The run under
+[Load test](#load-test) is of commit `4689f84`, where the JVM's heap could take 60 % of
+the container's memory. In the step with 2,000 callers, where the gateway holds 500
+calls in flight and refuses 860 to 990 a second, its container then had up to 848, 898
+and 964 MiB in use in the three runs, of 1,024. It could not swap, it never reached the
+limit and it was not killed, but the highest run was 60 MiB short of the limit. A
+measurement by hand afterwards showed what that memory was (`DEVLOG.md`, Phase 10,
+step 5):
+
+- a heap that had grown to its maximum of 616 MiB. A burst of callers makes it grow,
+  and it is not given back soon;
+- about 260 MiB that the JVM uses outside the heap, the same in every run;
+- 61 to 88 MiB more that belongs to the process, which the JVM does not account for;
+- about 15 MiB that the kernel counts for the container.
+
+Only the heap differed from run to run. The image now gives the heap 50 %, which is
+512 MiB of 1 GB. Measured by hand, twice, the same step then stayed at 857 and 880 MiB.
+The load test has not been repeated with that image yet. That rerun is the last step
+of this phase.
+
+**The gateway needs about 350 MiB besides its heap.** That is the sum of the last three
+parts above, 335 to 360 MiB in those measurements, and it did not depend on the heap's
+size. A container with much less than 1 GB leaves little for the heap after it. The
+measurements are of the smallest calls there are; a gateway with larger calls, or with
+less memory, should have a lower `LLMUX_CALLS_IN_FLIGHT_MAX`.
 
 **Outside the load test, the gateway's container may swap.** `compose.yaml` gives the
 gateway 1 GB and does not forbid swap, so on a machine with swap Docker lets the

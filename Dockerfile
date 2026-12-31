@@ -48,10 +48,14 @@ EXPOSE 8080
 
 # The JVM sizes its heap from the memory it is allowed. The default is a quarter of it,
 # which suits a machine shared with other programs. In a container this is the only one.
-# Not more than 60 %: the JVM also needs memory outside the heap, for its classes, its
-# compiled code and its threads. With 1 GB that was 262 to 292 MiB when I measured it
-# (DEVLOG.md, Phase 10), so a heap of 75 % and the rest did not fit in the container.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60"
+# Not more than half. Under a burst of callers the heap grows to its maximum and is not
+# given back soon, so the maximum is what has to fit, next to what the gateway needs
+# outside the heap. With 1 GB, 500 calls in flight and 2,000 callers, that was (DEVLOG.md,
+# Phase 10, step 5): about 260 MiB that the JVM uses for its classes, its compiled code
+# and its threads, 61 to 88 MiB more that belongs to the process, and about 15 MiB that
+# the kernel counts for the container. With a heap of 60 % the container came within
+# 60 MiB of its limit, and with 75 % it did not fit.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=50"
 
 # The list form runs java directly, not under a shell, so that "docker stop" reaches the
 # JVM and Spring can finish the requests in flight before it exits.
