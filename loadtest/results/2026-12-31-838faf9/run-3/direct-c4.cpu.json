@@ -1,0 +1,1 @@
+{"gateway": {"seconds": 30.21, "cpuSeconds": 0.54, "periods": 72, "pausedPeriods": 0}, "database": {"seconds": 30.22, "cpuSeconds": 0.76, "periods": 41, "pausedPeriods": 0}, "gatewayMemory": {"bytes": 284430336, "limitBytes": 1073741824, "swapBytes": 0, "killedForMemory": 0}}

@@ -1367,3 +1367,67 @@ with `jcmd` from a JDK mounted into the container. Not repeatable with `run.sh`.
 - Native memory tracking counts what the JVM asked for, not what the process holds.
   The difference here was 61 to 88 MiB.
 - A tool started inside a container (`jcmd`, a shell) uses the container's memory.
+
+### Step 5b: the load test with a heap of 50 %
+
+**Measured** (`loadtest/results/2026-12-31-838faf9/`, three runs, commit `838faf9`;
+the run before is `2026-12-30-4689f84`, with a heap of 60 %)
+
+| The step with 2,000 callers, per run | Heap 60 % | Heap 50 % |
+|---|---|---|
+| Most memory in use at any moment, MiB, of 1,024 | 898, 848, 964 | 840, 844, 840 |
+| Times memory reached the limit | 0, 0, 0 | 0, 0, 0 |
+| Most calls at the provider at once | 500, 500, 500 | 500, 500, 500 |
+| Answers a second, of 250 possible | 250, 249, 238 | 250, 245, 250 |
+| Refusals a second | 985, 988, 861 | 984, 983, 999 |
+| A refusal, p50, ms | 0.92, 0.87, 1.32 | 0.86, 0.90, 0.58 |
+| A refusal, p95, ms | 39, 87, 568 | 45, 86, 23 |
+| A refusal, p99, ms | 840, 410, 1,104 | 415, 287, 359 |
+| Gateway paused for using up its CPUs | 4 %, 11 %, 20 % | 3 %, 10 %, 4 % |
+
+- The refusal p95 was the open question from the hand runs (40 and 107 ms at 50 %).
+  Over three full runs it is 45, 86 and 23 ms: the same range as the two ordinary runs
+  at 60 %, and far from the 568 ms of the run in which the heap was full.
+- The memory is the same in all three runs now, to within 4 MiB. With 60 % it differed
+  by 116 MiB between runs, because the heap did not always grow to its maximum.
+- Throughput with a provider that answers at once: the medians are the same or higher
+  than with 60 %, but both tests are too unsteady to compare. In this one the third
+  run did 942 and 887 requests a second at 4 and 16 callers where the first did 1,418
+  and 1,472; the gateway used its 2 CPUs in both, so a CPU did less work in the third.
+  One control row of the first run was at half of the others. I did not find out what
+  the machine was doing.
+
+**Decisions**
+- 50 % stays. The default cap stays at 500.
+- The README's limitation about memory now says what the memory is made of, that the
+  figures are for 1 GB and the smallest calls, and that a full heap is untested.
+
+### Phase 10, closed (2026-12-31)
+
+**What the phase did**
+- A cap on chat calls in flight, 500 by default, one number for the whole gateway. A
+  full gateway refuses at once with 503, `Retry-After: 1` and the code `at_capacity`.
+- The heap's share went from 75 % to 60 % to 50 % of the container's memory.
+- The limits and the cap can be set with variables.
+- The load test forbids swap for the gateway, records the container's highest memory
+  and how often it reached its limit, and has a step with four times as many callers
+  as the cap.
+
+**What I learned over the whole phase**
+- "Not killed" is not "within its memory". The run before this phase looked fine and
+  was swapping. A test has to forbid the thing that hides the failure, and record it.
+- A default chosen from a measurement is a guess until it is measured itself. 500 was
+  half of a level that had fitted, and at 500 the container came within 60 MiB of its
+  limit, for a reason the earlier measurement could not show: a burst of callers
+  sizes the heap.
+- A cap on calls bounds how many calls hold memory, not how much each holds, and not
+  what the JVM keeps after a burst. The heap's maximum is the other half of the bound.
+- Two hand runs cannot settle a p95. Three full runs could at least show that 50 % is
+  not worse.
+
+**Left open**
+- A size limit on `message`.
+- What the gateway does when its heap is full.
+- The cap is one number for all projects.
+- Why the machine's speed changed during the last two load tests.
+- The few failed requests between k6 and the fake provider at 2,000 callers.
